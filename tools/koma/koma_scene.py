@@ -44,10 +44,16 @@ class FakeAE:
                        for i, name in enumerate(sorted(TIMINGS))]
         self.layers.append(self.layer(110, "BG", list(range(COUNT)), None, kind="still"))
         self.queries = []
+        self.old_panel = False                    # True: a panel of 0.1.22, which does not tell the keys
 
     @staticmethod
     def layer(layer_id, name, numbers, file_name, kind="sequence", fps=FPS):
         return {"id": layer_id, "name": name, "numbers": list(numbers), "file": file_name, "kind": kind, "fps": fps}
+
+    def keys_of(self, layer):
+        """Comp seconds of the Time Remap's keys: a hold key per picture, and AE's own one at the end."""
+        rate, numbers = self.comp["frameRate"], layer["numbers"]
+        return [i / rate for i, n in enumerate(numbers) if i == 0 or n != numbers[i - 1]] + [self.comp["duration"]]
 
     def print_of(self, layer):
         return "%s|%s|%s" % (layer["id"], layer["fps"], layer["numbers"])
@@ -71,6 +77,8 @@ class FakeAE:
                            source={"id": 1, "name": layer["name"], "kind": layer["kind"], "frameRate": layer["fps"],
                                    "duration": COUNT / layer["fps"], "loop": 1, "file": layer["file"]},
                            values=[n / layer["fps"] for n in layer["numbers"]])
+                if not self.old_panel:
+                    out["keys"] = self.keys_of(layer)
             remaps.append(out)
         data = {"remaps": remaps}
         if query.get("list"):
@@ -293,6 +301,13 @@ def poses(frames, names=("charaA", "charaB", "charaC")):
                 out[n][frame] = pose(n, watch[n])
             out.setdefault("others", {})[frame] = [cmds.getAttr("BG_town.translateZ"), cmds.getAttr("SHOT_CAM.translateX")]
     return out
+
+
+def key_marks(name, row, offset=0):
+    """The Time Slider markers of a character called `row` (D-58), from the timing itself: [(frame, text)]."""
+    numbers = TIMINGS[name]
+    marks = [(i + 1 + offset, n + 1) for i, n in enumerate(numbers) if i == 0 or n != numbers[i - 1]]
+    return [(float(f), u"%s キー %d/%d  使い %dF" % (row, i, len(marks), used)) for i, (f, used) in enumerate(marks, 1)]
 
 
 def distance(a, b):

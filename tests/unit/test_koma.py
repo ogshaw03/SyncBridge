@@ -86,6 +86,48 @@ class FrameMap(unittest.TestCase):
             koma.reading(answer([]))
 
 
+class KeyFrames(unittest.TestCase):
+    """The Time Remap's keys on Maya's frames (D-58)."""
+
+    def marks(self, numbers, keys, maya=24, origin=1, first=1, comp_fps=24.0):
+        data = answer(pictures(numbers), comp_fps=comp_fps)
+        if keys is not None:
+            data["keys"] = keys
+        r = koma.reading(data)
+        return koma.key_frames(r, maya, origin, koma.frame_map(r, maya, origin, first))
+
+    def test_each_key_with_the_pose_used_there(self):
+        self.assertEqual(self.marks([0, 1, 1, 3, 3, 5], pictures([0, 1, 3, 5])), [(1, 1), (2, 2), (4, 4), (6, 6)])
+        self.assertEqual(self.marks([0, 0, 2, 2], pictures([0, 2]), origin=1001, first=13), [(1001, 13), (1003, 15)])
+
+    def test_a_key_that_changes_nothing_is_a_key(self):
+        self.assertEqual(self.marks([0, 0, 0, 3], pictures([0, 1, 3])), [(1, 1), (2, 1), (4, 4)])
+
+    def test_keys_outside_the_comp_are_not_seen(self):
+        self.assertEqual(self.marks([0, 0, 2, 2], [-1 / 24.0, 0.0, 2 / 24.0, 4 / 24.0]), [(1, 1), (3, 3)])
+
+    def test_between_two_frames_from_the_next_one(self):
+        self.assertEqual(self.marks([0, 0, 2, 2], [0.0, 1.5 / 24]), [(1, 1), (3, 3)])
+        self.assertEqual(self.marks([0, 0, 0, 3], [0.0, 2.0005 / 24]), [(1, 1), (4, 4)])      # as AE shows it (H-AE-41)
+        self.assertEqual(self.marks([0, 0, 2, 2], [0.0, 1.9995 / 24]), [(1, 1), (3, 3)])
+        self.assertEqual(self.marks([0, 0, 2, 2], [0.0, 2 / 24.0 + 1e-9, 2 / 24.0]), [(1, 1), (3, 3)])     # one place
+
+    def test_other_frame_rates(self):
+        # a comp at half of Maya's rate: comp frame 1 is seen from Maya frame 3 on
+        self.assertEqual([f for f, _s in self.marks([0, 1, 2], [0.0, 1 / 12.0, 2 / 12.0], comp_fps=12.0)], [1, 3, 5])
+        keys = [n / 23.976 for n in range(0, 900, 7)]                              # AE's 23.976 (H-AE-9)
+        self.assertEqual([f for f, _s in self.marks(list(range(900)), keys, maya=[24000, 1001], comp_fps=23.976)],
+                         [1 + n for n in range(0, 900, 7)])
+
+    def test_a_reading_without_the_keys(self):
+        # read by an AE panel of 0.1.22: where the picture changes
+        self.assertEqual(self.marks([0, 1, 1, 3], None), [(1, 1), (2, 2), (4, 4)])
+        self.assertEqual(self.marks([0, 1, 1, 3], []), [])                  # an expression without keys
+
+    def test_label(self):
+        self.assertEqual(koma.key_label("charaA", 3, 8, 2), u"charaA キー 3/8  使い 2F")
+
+
 class WarpKeys(unittest.TestCase):
     FRAMES = [(1, 1), (2, 2), (3, 2), (4, 4), (5, 4), (6, 4)]
 
@@ -107,6 +149,26 @@ class WarpKeys(unittest.TestCase):
         self.assertEqual(koma.held_frames(self.FRAMES), 3)
         self.assertEqual(koma.warp_keys([], (1, 5)), [])
         self.assertEqual(koma.shown_frame([], 7), 7)
+
+
+class Pictures(unittest.TestCase):
+    """Which other pictures to keep when one is corrected (D-59)."""
+
+    def test_only_frames_the_time_remap_uses(self):
+        used = koma.pictures([(1, 1), (2, 1), (3, 3), (4, 3), (5, 5), (6, 5)])
+        self.assertEqual(used, [1, 3, 5])
+        for shown, around in ((1, (None, 3)), (3, (1, 5)), (5, (3, None))):
+            self.assertEqual(koma.neighbours(used, shown), around)
+
+    def test_back_and_forth_is_in_the_order_of_the_pictures(self):
+        used = koma.pictures([(1, 9), (2, 9), (3, 4), (4, 6), (5, 9), (6, 4)])
+        self.assertEqual((used, koma.neighbours(used, 6)), ([4, 6, 9], (4, 9)))
+
+    def test_a_picture_strictly_between_two_keys(self):
+        self.assertTrue(koma.any_between([1, 3, 5], 1, 5))
+        self.assertFalse(koma.any_between([1, 3, 5], 3, 5))
+        self.assertFalse(koma.any_between([1, 3, 5], 3.0, 4.0))
+        self.assertEqual(koma.pictures([]), [])
 
 
 class MovedKey(unittest.TestCase):

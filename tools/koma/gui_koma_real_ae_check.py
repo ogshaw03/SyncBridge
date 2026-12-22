@@ -51,6 +51,13 @@ def shows(index, numbers):
     return all(koma.shown_frame(ids()[index], 1 + i) == 1 + n for i, n in enumerate(numbers))
 
 
+def marked_as(numbers):
+    """The Time Slider shows charaB's keys (D-58): one at every frame from which another picture is used."""
+    marks = [(i + 1, n + 1) for i, n in enumerate(numbers) if i == 0 or n != numbers[i - 1]]
+    return koma_markers._shown(koma_markers.our_bookmarks()) == [
+        (float(f), u"%s キー %d/%d  使い %dF" % (rows()[1][0], i, len(marks), used)) for i, (f, used) in enumerate(marks, 1)]
+
+
 def compare_with(label, numbers_by_name):
     now = scene.poses(FRAMES)
     for name, numbers in numbers_by_name.items():
@@ -61,10 +68,10 @@ def compare_with(label, numbers_by_name):
 
 # -- steps ----------------------------------------------------------------------------------------------------
 def build_real():
-    global scene, koma, koma_view, service, ui, AE
+    global scene, koma, koma_markers, koma_view, service, ui, AE
     import koma_scene as scene
     from ae_panel import Panel
-    from syncbridge_maya import koma, koma_view, service, ui
+    from syncbridge_maya import koma, koma_markers, koma_view, service, ui
     cmds.undoInfo(state=True, infinity=True)
     scene.build(OUT)
     STATE["reference"] = scene.poses(FRAMES)
@@ -107,6 +114,12 @@ def first_reading():
     check("rigs untouched", scene.rig_state() == STATE["rigs"])
     cmds.currentTime(3)
     grab("real_1_linked")
+    cmds.select("charaB:body_ctrl")
+
+
+def marked_first():
+    check("a control of B selected: its keys from After Effects are on the Time Slider", marked_as(scene.TIMINGS["charaB"]),
+          len(koma_markers.our_bookmarks()))
 
 
 def quiet():
@@ -140,6 +153,7 @@ def ae_key_arrived():
     if until(lambda: shows(1, STATE["b"])):
         return "again"
     check("a key removed in After Effects arrives by itself", shows(1, STATE["b"]), "%.1f s" % STATE["took"])
+    check("the marker of that key is gone", marked_as(STATE["b"]), len(koma_markers.our_bookmarks()))
     compare_with("after the change", {"charaA": scene.TIMINGS["charaA"], "charaB": STATE["b"], "charaC": scene.TIMINGS["charaC"]})
     check("told in the panel", "charaB" in STATE["panel"].koma.status.text(), STATE["panel"].koma.status.text())
 
@@ -153,6 +167,7 @@ def ae_undone():
     if until(lambda: shows(1, scene.TIMINGS["charaB"])):
         return "again"
     check("undone in After Effects: back in Maya", shows(1, scene.TIMINGS["charaB"]), "%.1f s" % STATE["took"])
+    check("and its marker", marked_as(scene.TIMINGS["charaB"]), len(koma_markers.our_bookmarks()))
 
 
 def ae_expression():
@@ -267,7 +282,7 @@ def disconnected():
     AE.close()
 
 
-STEPS = [build_real, open_panel, connect, connected, wait, add_rows, links_found, add_prop, wait, first_reading, quiet, quiet_still,
+STEPS = [build_real, open_panel, connect, connected, wait, add_rows, links_found, add_prop, wait, first_reading, wait, marked_first, quiet, quiet_still,
          wait, ae_key, ae_key_arrived, ae_undo, ae_undone, ae_expression, ae_expression_arrived, ae_undo, ae_expression_undone,
          other_comp, other_comp_listed, back_and_rename, renamed, ae_undo, name_back, remap_off, ae_undo, remap_on,
          not_following, by_button, closing, wait, disconnected]

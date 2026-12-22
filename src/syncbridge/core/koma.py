@@ -23,6 +23,7 @@ A reading:
     {"comp_fps": 24.0, "comp_frame_duration": 0.0416, "duration": 5.0,
      "runs": [[0, 0.0], [2, 0.0833]],      comp frame -> source seconds (Time Remap value), from there on
      "count": 120,                         comp frames
+     "keys": [0.0, 0.0833],                comp seconds of the Time Remap's keys (missing: read by 0.1.22 or before)
      "source": {"name", "kind", "fps", "first_number", "duration", "loop"},
      "first_from": "file" | "origin",      what the first picture's Maya frame is taken from
      "print": "..."}                       changes when the Time Remap changes in AE
@@ -42,6 +43,7 @@ from .timebase import FrameRate
 SCHEMA_VERSION = 1
 # A picture is on screen from its own time on; float noise just below it still counts (H-AE-38).
 FRAME_EPS = 1e-3
+AFTER_FRAME = 1e-6                       # seconds: the JSX reads a frame's value this much after its time (H-AE-38)
 TIME_TOL = 1e-3            # frames: two key times are the same
 VALUE_TOL = 1e-6
 
@@ -150,7 +152,8 @@ def first_number(file_name: Optional[str]) -> Optional[int]:
 
 def reading(data: dict) -> dict:
     """The stored reading from the AE panel's answer for one layer
-    ({comp: {frameRate, frameDuration, duration}, source: {...}, values: [source seconds per comp frame], print})."""
+    ({comp: {frameRate, frameDuration, duration}, source: {...}, values: [source seconds per comp frame],
+    keys: [comp seconds], print})."""
     comp, source = data["comp"], dict(data.get("source") or {})
     values = [float(v) for v in data["values"]]
     if not values:
@@ -160,12 +163,15 @@ def reading(data: dict) -> dict:
         if not runs or abs(value - runs[-1][1]) > 1e-9:
             runs.append([index, value])
     kind = source.get("kind")
-    return {"comp_fps": float(comp["frameRate"]), "comp_frame_duration": comp.get("frameDuration"),
-            "duration": float(comp["duration"]), "runs": runs, "count": len(values),
-            "source": {"name": source.get("name"), "kind": kind, "fps": source.get("frameRate"),
-                       "first_number": first_number(source.get("file")) if kind == "sequence" else None,
-                       "duration": source.get("duration"), "loop": source.get("loop")},
-            "print": data.get("print")}
+    out = {"comp_fps": float(comp["frameRate"]), "comp_frame_duration": comp.get("frameDuration"),
+           "duration": float(comp["duration"]), "runs": runs, "count": len(values),
+           "source": {"name": source.get("name"), "kind": kind, "fps": source.get("frameRate"),
+                      "first_number": first_number(source.get("file")) if kind == "sequence" else None,
+                      "duration": source.get("duration"), "loop": source.get("loop")},
+           "print": data.get("print")}
+    if data.get("keys") is not None:          # an AE panel of 0.1.22 does not tell them
+        out["keys"] = [float(t) for t in data["keys"]]
+    return out
 
 
 def _value_at(runs: List[list], index: int) -> float:
@@ -211,10 +217,15 @@ def first_frame(remap: dict, origin: float) -> int:
     return int(round(origin))
 
 
+def _rates(remap: dict, maya_fps) -> Tuple[float, float]:
+    """(Maya's frame rate, the comp's)"""
+    return (float(FrameRate(maya_fps).fraction),
+            float(FrameRate.from_ae(remap["comp_fps"], remap.get("comp_frame_duration")).fraction))
+
+
 def frame_map(remap: dict, maya_fps, origin: float, first_frame: int) -> List[Tuple[int, int]]:
     """[(Maya frame, Maya frame whose pose is shown)] over the AE comp."""
-    maya = float(FrameRate(maya_fps).fraction)
-    comp = float(FrameRate.from_ae(remap["comp_fps"], remap.get("comp_frame_duration")).fraction)
+    maya, comp = _rates(remap, maya_fps)
     source = remap["source"]
     pictures = source.get("kind") == "sequence"        # its pictures are Maya frames one by one, at any rate
     rate = float(FrameRate.from_ae(source["fps"]).fraction) if source.get("fps") else comp
@@ -259,6 +270,42 @@ def shown_frame(keys: Sequence[Tuple[float, float]], frame: float) -> float:
             break
         found = shown
     return found
+
+
+def key_frames(remap: dict, maya_fps, origin: float, frames: List[Tuple[int, int]]) -> List[Tuple[int, int]]:
+    """[(Maya frame, Maya frame whose pose is shown)] of the Time Remap's keys; frames = frame_map()'s.
+
+    A key between two frames counts from the next one, the first that shows its picture; keys outside the comp are
+    never seen. Without the keys (an older reading): where the picture changes."""
+    maya, comp = _rates(remap, maya_fps)
+    if remap.get("keys") is None:
+        at = [index for index, _value in remap["runs"]]
+    else:
+        at = [int(math.ceil((seconds - AFTER_FRAME) * comp)) for seconds in remap["keys"]]
+    shown = dict(frames)
+    found = set(int(math.ceil(origin + (index - FRAME_EPS) * maya / comp)) for index in at)
+    return [(frame, shown[frame]) for frame in sorted(found) if frame in shown]
+
+
+def key_label(name: str, index: int, count: int, shown: float) -> str:
+    """The name of a key's bookmark on the Time Slider: 'charaA キー 3/8  使い 2F'."""
+    return u"%s キー %d/%d  使い %dF" % (name, index, count, shown)
+
+
+def pictures(frames: List[Tuple[int, int]]) -> List[int]:
+    """The frames whose poses are seen in AE's comp."""
+    return sorted(set(shown for _frame, shown in frames))
+
+
+def neighbours(numbers: Sequence[int], shown: float) -> Tuple[Optional[int], Optional[int]]:
+    """The pictures next to this one: (before, after), None at the ends."""
+    before = [n for n in numbers if n < shown - TIME_TOL]
+    after = [n for n in numbers if n > shown + TIME_TOL]
+    return (before[-1] if before else None, after[0] if after else None)
+
+
+def any_between(numbers: Sequence[int], low: float, high: float) -> bool:
+    return any(low + TIME_TOL < n < high - TIME_TOL for n in numbers)
 
 
 def held_frames(frames: List[Tuple[int, int]]) -> int:

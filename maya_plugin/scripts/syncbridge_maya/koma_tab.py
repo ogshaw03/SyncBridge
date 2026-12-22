@@ -14,7 +14,7 @@ from maya import cmds
 
 from syncbridge.core import koma as core
 
-from . import koma, koma_view
+from . import koma, koma_hold, koma_markers, koma_view
 from .koma_view import frame_text
 
 NOTE = (u"コマを割ったフレームでポーズを直すと、使いのフレームのキーが変わります（3F で 2F を使っていれば 2F）。\n"
@@ -31,7 +31,8 @@ def view_data() -> dict:
         rows.append(dict({k: item.get(k) for k in ("id", "name", "enabled", "link", "link_by", "members", "first_frame")},
                          read=core.remap_of(store, item) is not None, info=state["info"].get(item["id"]) or {},
                          error=state["errors"].get(key) if key else None))
-    return {"enabled": store["enabled"], "following": koma.following(), "connected": connected,
+    return {"enabled": store["enabled"], "following": koma.following(), "markers": koma_markers.enabled(),
+            "hold": koma_hold.enabled(), "connected": connected,
             "comp": state["comp"] if connected else None, "candidates": state["candidates"] if connected else [],
             "others": state["others"], "problem": state["ask_error"] if connected else None, "characters": rows}
 
@@ -51,6 +52,8 @@ class KomaTab(koma_view.KomaView):
         self.first_changed.connect(lambda i, frame: self._do(koma.set_first_frame, i, frame))
         self.all_enabled_changed.connect(self.set_all_enabled)
         self.follow_changed.connect(self.set_following)
+        self.markers_changed.connect(lambda on: self._do(koma_markers.set_enabled, on))
+        self.hold_changed.connect(self.set_hold)
         self.update_requested.connect(self.update_from_ae)
         note = koma_view.QtWidgets.QLabel(NOTE)
         note.setWordWrap(True)
@@ -181,6 +184,11 @@ class KomaTab(koma_view.KomaView):
         if enabled:
             self._ask()
 
+    def set_hold(self, enabled: bool) -> None:
+        self._do(koma_hold.set_enabled, enabled)
+        self.say(u"これからキーを打つと、直した絵だけが変わります（前後の絵にもキーを足します）。" if enabled
+                 else u"これからキーを打つと、ふつうの Maya と同じように間の絵も補間で変わります。")
+
     def update_from_ae(self) -> None:
         def done(result: dict) -> None:
             if not result["error"] and not result["updated"] and not result["linked"]:
@@ -190,20 +198,27 @@ class KomaTab(koma_view.KomaView):
 
 
 def keys_text(moves: List[dict], names: dict) -> str:
-    """The keys that were set at held frames, in one line."""
+    """The keys that were set at held frames, and those that keep the other pictures (D-59), in one line."""
     frames: List[tuple] = []
-    for move in moves:
-        if (move["frame"], move["to"]) not in frames:
-            frames.append((move["frame"], move["to"]))
-    where = u"、".join(u"%sF で打ったキーを %sF" % (frame_text(a), frame_text(b)) for a, b in frames[:2])
-    if len(frames) > 2:
-        where += u" など"
     who: List[str] = []
     for move in moves:
+        if move["frame"] != move["to"] and (move["frame"], move["to"]) not in frames:
+            frames.append((move["frame"], move["to"]))
         name = names.get(move["char"], "")
         if name not in who:
             who.append(name)
-    return u"%s に入れました（%s、チャンネル %d 個）。" % (where, u"、".join(who), len(moves))
+    of = u"（%s、チャンネル %d 個）" % (u"、".join(who), len(moves))
+    text = u""
+    if frames:
+        where = u"、".join(u"%sF で打ったキーを %sF" % (frame_text(a), frame_text(b)) for a, b in frames[:2])
+        text = u"%s%s に入れました%s。" % (where, u" など" if len(frames) > 2 else u"", of)
+    kept = sorted(set(frame for move in moves for frame in move.get("kept") or []))
+    if kept:
+        where = u"・".join(u"%sF" % frame_text(f) for f in kept[:4]) + (u" など" if len(kept) > 4 else u"")
+        text += u"ほかの絵が動かないように %s にもキーを足しました%s。" % (where, u"" if frames else of)
+    elif any(move.get("work") for move in moves):
+        text += u"ほかの絵が動かないように、前後のキーの接線を固定しました%s。" % (u"" if frames else of)
+    return text
 
 
 def note_text(data: dict) -> str:

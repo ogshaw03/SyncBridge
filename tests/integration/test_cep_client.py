@@ -240,7 +240,7 @@ class CepClientTest(ServerFixture):
         self.assertTrue(self.wait(lambda: results))
         self.assertEqual(results[0]["kind"], "remaps.result", results[0])
         good, gone = results[0]["data"]["remaps"]
-        self.assertEqual((good["layer"], good["values"]), (u"キャラA", [0, 0]))
+        self.assertEqual((good["layer"], good["values"], good["keys"]), (u"キャラA", [0, 0], [0, 0.5]))
         self.assertEqual(gone["message"], u"コンポ「Comp 1」にレイヤー「gone」がありません。")
         self.assertEqual(results[0]["data"]["candidates"][0]["layer"], u"キャラA")
 

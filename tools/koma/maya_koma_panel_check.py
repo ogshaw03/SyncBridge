@@ -30,7 +30,7 @@ maya.standalone.initialize()
 from maya import cmds                                           # noqa: E402
 
 import koma_scene as scene                                      # noqa: E402
-from syncbridge_maya import koma, koma_view, service, ui        # noqa: E402
+from syncbridge_maya import koma, koma_hold, koma_markers, koma_view, service, ui        # noqa: E402
 
 OUT = os.path.abspath(sys.argv[1])
 RESULTS = []
@@ -186,6 +186,36 @@ cmds.setKeyframe("charaA:body_ctrl", attribute="rotateZ", value=55)
 koma.flush()
 check("a moved key is told", u"3F で打ったキーを" in view.status.text(), view.status.text())
 grab("panel_5_key")
+cmds.select("charaA:arm_ctrl")
+koma_markers.on_selection()
+shown_before = len(koma_markers.our_bookmarks())
+view.markers_check.click()
+check("the keys on the Time Slider: off", shown_before > 10 and not koma_markers.our_bookmarks()
+      and not koma_markers.enabled(), shown_before)
+view.markers_check.click()
+check("and on", len(koma_markers.our_bookmarks()) == shown_before and koma_markers.enabled())
+cmds.optionVar(remove=koma_markers.VAR_ENABLED)
+
+# only the corrected picture (D-59)
+check("keeping the other pictures: off at first", not view.hold_check.isChecked() and not koma_hold.enabled())
+cmds.cutKey("charaB:body_ctrl", attribute="rotateZ", time=(2, 40), clear=True)
+koma.flush()
+view.hold_check.click()
+check("turned on and told", koma_hold.enabled() and u"直した絵だけ" in view.status.text(), view.status.text())
+at(5)
+cmds.setKeyframe("charaB:body_ctrl", attribute="rotateZ", value=20)
+koma.flush()
+check("the keys that were added are told", u"5F で打ったキーを 4F に入れました（charaB:char_rig、チャンネル 1 個）。" in view.status.text()
+      and u"7F にもキーを足しました。" in view.status.text(), view.status.text())
+grab("panel_5_hold")
+at(9)
+cmds.setKeyframe("charaB:body_ctrl", attribute="rotateZ", value=20)
+koma.flush()
+check("a key at a frame that shows itself", view.status.text().startswith(u"ほかの絵が動かないように 12F にもキーを足しました（"),
+      view.status.text())
+view.hold_check.click()
+check("off again", not koma_hold.enabled() and u"ふつうの Maya" in view.status.text(), view.status.text())
+cmds.optionVar(remove=koma_hold.VAR_ENABLED)
 
 # the wheel
 combo = view._combos[ids[0]]
@@ -254,7 +284,7 @@ cmds.file(new=True, force=True)
 koma._on_scene()
 check("a new scene: an empty list", rows() == [])
 panel.close()
-check("closed: nothing listens", koma.listeners == [])
+check("closed: the panel does not listen; the markers go on", koma.listeners == [koma_markers.on_koma])
 koma.unwatch()
 cmds.optionVar(remove=koma.VAR_FOLLOW)
 print("RESULT %s (%d/%d)" % ("PASS" if all(RESULTS) else "FAIL", sum(RESULTS), len(RESULTS)))

@@ -71,7 +71,8 @@ const host = {
                 callback({ comp: { id: 12, name: 'Comp 1' }, others: 1, candidates: [
                     { comp_id: 12, comp: 'Comp 1', layer_id: 346, layer: 'キャラA', index: 1, print: null }],
                            remaps: query.layers.map((q) => (q.layer_id === 346
-                               ? { comp_id: 12, comp_name: 'Comp 1', layer_id: 346, layer: 'キャラA', print: 'p1', values: [0, 0] }
+                               ? { comp_id: 12, comp_name: 'Comp 1', layer_id: 346, layer: 'キャラA', print: 'p1', values: [0, 0],
+                                   keys: [0, 0.5] }
                                : { error: 'Layer "gone" is not in comp "Comp 1".', user: true, code: 'no_layer_named',
                                    params: { comp: 'Comp 1', layer: 'gone' } })) });
             } else if (name === 'layerMotion') {

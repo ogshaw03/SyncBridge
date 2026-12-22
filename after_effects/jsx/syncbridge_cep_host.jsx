@@ -559,6 +559,12 @@ var SBCep = (function () {
         return out.join(';');
     }
 
+    function remapKeyTimes(prop) {
+        var out = [], k;
+        for (k = 1; k <= prop.numKeys; k++) { out.push(prop.keyTime(k)); }
+        return out;
+    }
+
     function remapPrint(comp, layer, prop) {
         var src = layer.source;
         var text = [comp.frameRate, comp.duration, src.id, src.name, src.frameRate, src.duration, remapKeys(prop)].join('|');
@@ -602,6 +608,7 @@ var SBCep = (function () {
                          duration: found.comp.duration };
             out.source = remapSource(found.layer);
             out.values = remapValues(found.comp, prop);
+            out.keys = remapKeyTimes(prop);
             return out;
         } catch (e) {
             return { error: (e && e.message) ? e.message : String(e), user: !!(e && e.sbUser),

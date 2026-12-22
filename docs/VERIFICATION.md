@@ -114,16 +114,23 @@ Select-String -Path "$out\script_editor.txt" -Pattern "SyncBridge"      # プラ
 - **undo の確認の間に、取り消しに残る処理を挟まない。** `currentTime` と `cmds.autoKeyframe()` も取り消しの列に入る。利用者の Ctrl+Z は
   `mel.eval('evalDeferred "undo"')` で送る（`Undo` の scriptJob がアイドルで動くため）。
 
-### 例: キャラのコマ割り（D-57、`tools/koma/`）
+- **再生の速さは、キャッシュが溜まってから測る。** つなぎ替えの直後は Maya がキャッシュを作り直していて、どの版でも遅い。
+  溜まる前の数字だけで「ずっと重い」と判断した（2026-12-22、測り直して訂正）。`cmds.cacheEvaluator(waitForCache=8.0)` で待つ。
+- **重さは 1 つずつ測る。** 2 つの Maya を同時に動かすと数字が狂う。
+
+### 例: キャラのコマ割り（D-57〜D-59、`tools/koma/`）
 
 | 道具 | 内容 |
 |---|---|
 | `koma_scene.py` | 検証用シーン（同じリグのリファレンス 2 つ、シーンのリグ、コンストレイン・スキン・クラスター・アニメーションレイヤー・ロック）と AE の代役 |
-| `maya_koma_check.py <出力先>` | mayapy の通し（118 項目） |
-| `maya_koma_panel_check.py <出力先>` | mayapy + Qt offscreen で本物のパネルを操作して撮る（36 項目） |
-| `gui_koma_check.py` | GUI の Maya で自動操作（33 項目）。maya-verify スキルの `run_gui.ps1` で `-name koma`（スクラッチに写して流す） |
-| `ae_koma_check.jsx` / `.py` | AE 本体での実測（25 項目、924 フレームの絵との比較）。6 章 |
-| `gui_koma_real_ae_check.py` | 本物の AE のパネル → 本物のハブ → GUI の Maya（32 項目）。6 章 |
+| `maya_koma_check.py <出力先>` | mayapy の通し（148 項目。D-58 のマーカーを含む） |
+| `maya_koma_panel_check.py <出力先>` | mayapy + Qt offscreen で本物のパネルを操作して撮る（43 項目）。出力をファイルに流すときは `PYTHONIOENCODING=utf-8` |
+| `maya_koma_hold_check.py <出力先>` | mayapy: 前後の絵を留める設定（D-59、35 項目）。不規則な 64 本のカーブを 5 種のコマ割りで直し、直した絵だけが変わるか・足したキーが使いのフレームだけか・取り消しを見る。`KOMA_SEED` で別の乱数 |
+| `koma_load.py <スクラッチ>` | 重さの計測: 3 体 × 3000 カーブのシーンを作り、操作ごとの時間を測る（mayapy）。`SF_REPO` で別の版も測れる |
+| `gui_koma_load_check.py` | 重さの計測: 同じシーンで、GUI の Maya が固まる時間・再生の 1 周目・キャッシュが溜まる時間・その後の再生を測る（`-name komaload`、`SF_KOMA_SCENE`、`SF_KOMA_TOOLS`） |
+| `gui_koma_check.py` | GUI の Maya で自動操作（48 項目）。maya-verify スキルの `run_gui.ps1` で `-name koma`（スクラッチに写して流す） |
+| `ae_koma_check.jsx` / `.py` | AE 本体での実測（44 項目、924 フレームの絵との比較。キーの位置を含む）。6 章 |
+| `gui_koma_real_ae_check.py` | 本物の AE のパネル → 本物のハブ → GUI の Maya（35 項目）。6 章 |
 
 ## 4. 画面のモック（見た目を変える前に利用者に見せる）
 
@@ -162,6 +169,9 @@ CLAUDE.md の決まり: UI の見た目を変えるときは、モックを撮�
 4. `ae.ps1 -Start` → ダイアログで止まったら `-Dialogs -Out <png>` で中身を見てから `-Key Enter`。
    この PC では「クラッシュ修復オプション」（既定が「続行」）と「ディスクキャッシュの空き容量」の警告が続けて出る。
 5. JSX は `ae.ps1 -Run <file.jsx>`。結果はファイルに書く。パネルは `tools/koma/ae_panel.py`（`Panel().js(...)` / `.host(...)`）。
+   **`-Start` は、`.debug` がないとパネルが開いているか分からず、メニューの開閉の切り替えで閉じてしまう**（2026-12-22）。パネルを使わない確認では
+   `-Start` をダイアログを閉じるまでに留め、`-Run` で進める。閉じてしまったら `app.executeCommand(app.findMenuCommandId('SyncBridge'))` で開き直し、
+   終了後に `ModifiedWorkspaces-J/UserWorkspace.xml` が開始前と同じか比べる。
 6. 終わったら、自分で起動した AE を普通に閉じ（`app.quit()`。強制終了すると次の起動で修復のダイアログが出る）、`.debug` と `%TEMP%` のファイルを消す。
 
 キャラのコマ割りの流し方:

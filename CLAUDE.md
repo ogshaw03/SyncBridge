@@ -43,7 +43,7 @@ Maya の Scene Time Warp と After Effects の Time Remap を双方向に転送�
 | `src/syncbridge/monitor/` | モニター（P-B）。`model.py` は Qt なし、`window.py` は PySide6（`requirements-monitor.txt`） |
 | `src/syncbridge/core/pixel_mapping.py` | Pixel Mapping の座標変換（D-23、`docs/PIXEL_MAPPING.md`） |
 | `src/syncbridge/core/layer_mapping.py` | Virtual Layer Mapping の記録（D-24。Maya のシーンに保存） |
-| `src/syncbridge/core/koma.py` | キャラのコマ割り（D-57）: AE のタイムリマップ → 使いのフレーム、レイヤーの自動検知。Maya 側は `syncbridge_maya/koma.py`（本体）、`koma_view.py`（Qt だけの一覧）、`koma_tab.py` |
+| `src/syncbridge/core/koma.py` | キャラのコマ割り（D-57）: AE のタイムリマップ → 使いのフレーム、レイヤーの自動検知。Maya 側は `syncbridge_maya/koma.py`（本体）、`koma_markers.py`（選択中のキャラのキー位置をタイムスライダーに、D-58）、`koma_hold.py`（直した絵だけを変える設定、D-59）、`koma_view.py`（Qt だけの一覧）、`koma_tab.py` |
 | `src/syncbridge/pixelcheck/` | B Lite: PNG・テスト用 BG・目印の測定（標準ライブラリのみ。同期と独立） |
 | `tools/koma/` | キャラのコマ割りの検証ツール（検証用シーン、mayapy・GUI の Maya・AE 本体・本物の通しの自動確認。`docs/VERIFICATION.md`） |
 | `tools/pixel_mapping/` | Pixel Mapping の検証ツール（mayapy の通し確認、AE の参照フレームの確認） |

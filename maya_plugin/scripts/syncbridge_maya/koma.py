@@ -39,7 +39,7 @@ from maya import cmds
 
 from syncbridge.core import koma as core
 
-from . import key_markers, timing
+from . import key_markers, koma_hold, timing
 from .comp_guide import _not_recorded_for_undo
 
 DATA_NODE = "syncBridgeCharacters"
@@ -52,12 +52,15 @@ FOLLOW_CHUNK = "SyncBridge koma keys"    # the undo step that moves a key; undon
 VAR_FOLLOW = "syncBridgeKomaFollow"
 STATE_KEY = "_syncbridge_koma"           # in __main__: callbacks survive the SB Dev reload of this module
 
+MANY_CHANGES = 100                       # connections: from here on the playback cache is emptied first
 MARGIN = 250                             # frames beyond the scene's range where poses stay where they are
 FAR = 1000000                            # a frame no scene uses
 FOLLOW_SECONDS = 2.0                     # between two readings; longer when AE is slow to answer
 ASK_LIMIT = 35.0                         # give up waiting for an answer (the hub gives up after 30 s)
 TICK_MS = 500
 TIME_CURVES = ("animCurveTL", "animCurveTA", "animCurveTU")
+TIME_CURVE_TYPES = (om.MFn.kAnimCurveTimeToDistance, om.MFn.kAnimCurveTimeToAngular, om.MFn.kAnimCurveTimeToUnitless)
+SHOWN_OF_PLAN = ("held", "range", "first", "marks")         # of _plan(): in state["info"]
 THROUGH = ("pairBlend", "blendWeighted", "unitConversion", "character")    # and animBlendNode* (animation layers)
 
 listeners: List[Callable[[str, dict], None]] = []      # fn(event, data): "changed" | "keys" | "note"
@@ -77,7 +80,7 @@ def _complete_state() -> dict:
     setattr(main, STATE_KEY, state)
     for key, value in (("callbacks", []), ("jobs", []), ("timer", None), ("busy", False), ("pending", False),
                        ("touched", {}), ("rescan", False), ("choices", None), ("plans", {}), ("info", {}),
-                       ("curves", {}), ("prints", {}), ("errors", {}), ("asked", 0.0), ("next", 0.0),
+                       ("curves", {}), ("unit", None), ("prints", {}), ("errors", {}), ("asked", 0.0), ("next", 0.0),
                        ("tried", None), ("focused", None), ("comp", None), ("candidates", []), ("others", 0), ("ask_error", None)):
         state.setdefault(key, value)
     return state
@@ -296,21 +299,25 @@ def _obj(name: str) -> om.MObject:
     return om.MSelectionList().add(name).getDependNode(0)
 
 
+def _plug(name: str) -> om.MPlug:
+    return om.MSelectionList().add(name).getPlug(0)
+
+
 def _is_warp(fn: om.MFnDependencyNode) -> bool:
     return fn.typeName == "animCurveTT" and fn.hasAttribute(WARP_ATTR)
 
 
-def _input(fn: om.MFnDependencyNode) -> Tuple[Optional[str], Optional[str]]:
-    """What drives a curve's time: (None | "warp": ours | "time": time1 | "other", source)."""
+def _input(fn: om.MFnDependencyNode) -> Tuple[Optional[str], Optional[om.MPlug]]:
+    """What drives a curve's time: (None | "warp": ours | "time": time1 | "other", the source plug)."""
     source = fn.findPlug("input", False).source()
     if source.isNull:
         return None, None
     node = om.MFnDependencyNode(source.node())
     if _is_warp(node):
-        return "warp", node.name()
+        return "warp", source
     if node.typeName == "time" and source.partialName(useLongNames=True) == "outTime":
-        return "time", source.name()
-    return "other", source.name()
+        return "time", source
+    return "other", source
 
 
 def _driven_paths(curve: om.MObject) -> List[str]:
@@ -327,8 +334,9 @@ def _driven_paths(curve: om.MObject) -> List[str]:
                 node = target.node()
                 if node.hasFn(om.MFn.kDagNode):
                     for path in om.MDagPath.getAllPathsTo(node):
-                        if path.fullPathName() not in out:
-                            out.append(path.fullPathName())
+                        name = path.fullPathName()
+                        if name not in out:
+                            out.append(name)
                     continue
                 kind = om.MFnDependencyNode(node)
                 if kind.typeName in THROUGH or kind.typeName.startswith("animBlendNode"):
@@ -343,7 +351,7 @@ def _all_time_curves():
     it = om.MItDependencyNodes(om.MFn.kAnimCurve)
     while not it.isDone():
         obj = it.thisNode()
-        if om.MFnDependencyNode(obj).typeName in TIME_CURVES:
+        if obj.apiType() in TIME_CURVE_TYPES:
             yield obj
         it.next()
 
@@ -392,7 +400,16 @@ def _plan(item: dict, remap: dict) -> dict:
     if frames:
         cover = (min(cover[0], frames[0][0]), max(cover[1], frames[-1][0]))
     return {"frames": frames, "keys": core.warp_keys(frames, cover), "cover": cover, "first": first,
-            "held": core.held_frames(frames), "range": (frames[0][0], frames[-1][0]) if frames else None}
+            "held": core.held_frames(frames), "range": (frames[0][0], frames[-1][0]) if frames else None,
+            "marks": core.key_frames(remap, key_markers.scene_fps(), origin, frames), "pictures": core.pictures(frames)}
+
+
+def _warp_keys(node: str) -> Tuple[List[float], List[float]]:
+    """(frames, frames shown) of a time curve. Not by cmds.keyframe: with 9000 curves hanging on it, that took
+    0.2 s."""
+    fn, unit = oma.MFnAnimCurve(_obj(node)), om.MTime.uiUnit()
+    ticks = om.MTime(1.0, unit).asUnits(om.MTime.kSeconds) * om.MTime.ticksPerSecond()     # of a frame (H-MY-57)
+    return ([fn.input(i).asUnits(unit) for i in range(fn.numKeys)], [fn.value(i) / ticks for i in range(fn.numKeys)])
 
 
 def _write_warp(char_id: str, node: Optional[str], keys: List[Tuple[int, int]]) -> str:
@@ -403,14 +420,14 @@ def _write_warp(char_id: str, node: Optional[str], keys: List[Tuple[int, int]]) 
         cmds.setAttr("%s.%s" % (node, WARP_ATTR), char_id, type="string")
     if not cmds.isConnected("time1.unwarpedTime", node + ".input"):
         cmds.connectAttr("time1.unwarpedTime", node + ".input", force=True)
-    times = cmds.keyframe(node, q=True, timeChange=True) or []
+    times, shows = _warp_keys(node)
     if any(abs(t - round(t)) > 1e-6 for t in times):
         # the frame rate changed: a key at -0.999 and a new one at -1 are one and the same to Maya. All again;
         # the far key keeps the curve (Maya deletes one without keys) and is cut below
         cmds.setKeyframe(node, time=FAR, value=FAR)
         cmds.cutKey(node, time=(min(times) - 1, max(times) + 1), clear=True)
-        times = [FAR]
-    have = dict((int(round(t)), v) for t, v in zip(times, cmds.keyframe(node, q=True, valueChange=True) or []))
+        times, shows = _warp_keys(node)
+    have = dict((int(round(t)), v) for t, v in zip(times, shows))
     wanted = dict(keys)
     for frame, shown in keys:                     # before the cuts
         # exactly: a value just below a frame shows the pose of the frame before on stepped keys
@@ -422,36 +439,74 @@ def _write_warp(char_id: str, node: Optional[str], keys: List[Tuple[int, int]]) 
     return node
 
 
-def _change(fn: om.MFnDependencyNode, warp: Optional[str]) -> Optional[tuple]:
-    """What gives this curve the time input it should have: None when it has it, ("other",) when it is
+def _change(now: Tuple[Optional[str], Optional[om.MPlug]], warp: Optional[om.MPlug]) -> Optional[tuple]:
+    """What gives a curve with this _input() the one it should have: None when it has it, ("other",) when it is
     timed by something else."""
-    kind, source = _input(fn)
+    kind, source = now
     if warp is None:
-        return ("free",) if kind == "warp" else None
+        return ("free", source) if kind == "warp" else None
     if kind == "warp" and source == warp:
         return None
     if kind == "other":
         return ("other",)
-    return ("hold", warp, kind == "time")
+    return ("hold", source, warp, kind == "time")
 
 
-def _apply_changes(changes: List[Tuple[om.MObject, tuple]]) -> None:
-    had_time = json.loads(_text(TIME_INPUTS_ATTR) or "null") or []
+class _ByCommand:
+    """MDGModifier's connect and disconnect as commands: these are on the undo queue."""
+
+    @staticmethod
+    def connect(source: om.MPlug, target: om.MPlug) -> None:
+        cmds.connectAttr(source.name(), target.name())
+
+    @staticmethod
+    def disconnect(source: om.MPlug, target: om.MPlug) -> None:
+        cmds.disconnectAttr(source.name(), target.name())
+
+    def doIt(self) -> None:
+        pass
+
+
+def _empty_cache() -> None:
+    """Cached playback takes its frames back for every single connection that changes: 1 s for the 9000 curves of a
+    short shot. An empty cache has nothing to take back, and is full again sooner than one with holes (H-MY-58)."""
+    try:
+        if cmds.evaluator(q=True, name="cache", enable=True):
+            cmds.cacheEvaluator(flushCache="destroy")
+    except RuntimeError:                          # only slower without it
+        pass
+
+
+def _apply_changes(changes: List[Tuple[om.MObject, tuple]], undoable: bool = False) -> None:
+    """All at once: a command per curve took 0.06 ms each."""
+    had_time = dict.fromkeys(json.loads(_text(TIME_INPUTS_ATTR) or "null") or [])
     before = list(had_time)
+    graph = _ByCommand() if undoable else om.MDGModifier()
+    locked = []
     for curve, change in changes:
         fn = om.MFnDependencyNode(curve)
-        uid, plug = fn.uuid().asString(), fn.name() + ".input"
+        uid, plug = fn.uuid().asString(), fn.findPlug("input", False)
+        if fn.isLocked:                           # locked while it was held: only our connection goes
+            locked.append(fn.name())
+            cmds.lockNode(fn.name(), lock=False)
+        if change[1] is not None:
+            graph.disconnect(change[1], plug)
         if change[0] == "hold":
-            cmds.connectAttr(change[1] + ".output", plug, force=True)
-            if change[2] and uid not in had_time:
-                had_time.append(uid)
-        else:
-            cmds.disconnectAttr(cmds.connectionInfo(plug, sourceFromDestination=True), plug)
-            if uid in had_time:
-                cmds.connectAttr("time1.outTime", plug)
-                had_time.remove(uid)
-    if had_time != before:
-        _write(TIME_INPUTS_ATTR, had_time)
+            graph.connect(change[2], plug)
+            if change[3]:
+                had_time[uid] = None
+        elif uid in had_time:
+            graph.connect(_plug("time1.outTime"), plug)
+            del had_time[uid]
+    if len(changes) >= MANY_CHANGES and not undoable:
+        _empty_cache()
+    try:
+        graph.doIt()
+    finally:
+        if locked:
+            cmds.lockNode(locked, lock=True)
+    if list(had_time) != before:
+        _write(TIME_INPUTS_ATTR, list(had_time))
 
 
 def _usable(fn: om.MFnDependencyNode) -> Optional[str]:
@@ -465,9 +520,10 @@ def _usable(fn: om.MFnDependencyNode) -> Optional[str]:
 
 def project() -> Dict[str, dict]:
     """Make the time curves and their connections match the records (not an undo step; does nothing when they do).
-    Returns {character id: {curves, reference, locked, other, held, range, first, missing}} for the panel."""
+    Returns {character id: {curves, reference, locked, other, held, range, first, marks, missing}} for the panel."""
     state = _state()
     store = stored()
+    read = _read_already()
     state["choices"], state["rescan"] = _text(CHOICES_ATTR), False
     warps = _warps()
     plans, info = {}, {}
@@ -479,36 +535,45 @@ def project() -> Dict[str, dict]:
                             "missing": [m["name"].split("|")[-1] for m in item["members"] if member_path(m) is None]}
         if remap is not None:
             plan = _plan(item, remap)
-            info[item["id"]].update((k, plan[k]) for k in ("held", "range", "first"))
+            info[item["id"]].update((k, plan[k]) for k in SHOWN_OF_PLAN)
             if core.is_active(store, item) and plan["keys"]:
                 plans[item["id"]] = plan
                 info[item["id"]]["active"] = True
     curves: Dict[str, dict] = {}
     if store["characters"] or warps:
         roots = _roots(store)
-        found = []                                       # [(curve, character id or None)]
+        owners: Dict[tuple, Optional[str]] = {}          # a control has many curves
+        found = []                                       # [(curve, _input(), character id or None)]
         for obj in _all_time_curves():
             fn = om.MFnDependencyNode(obj)
-            paths = _driven_paths(obj)
-            owner = core.owner_of(paths, roots) if roots else None
+            now = _input(fn)
+            if not roots and now[0] != "warp":
+                continue
+            paths = tuple(_driven_paths(obj))
+            if paths not in owners:
+                owners[paths] = core.owner_of(paths, roots)
+            owner = owners[paths]
             if owner is not None:
                 reason = _usable(fn)
+                if reason == "locked" and now[0] == "warp":
+                    reason = None                        # locked while it was held: held until it is turned off
                 info[owner][reason or "curves"] += 1
                 if reason:
                     continue
-            elif fn.isFromReferencedFile or _input(fn)[0] != "warp":
+            elif fn.isFromReferencedFile or now[0] != "warp":
                 continue
-            elif not paths and cmds.getAttr("%s.%s" % (_input(fn)[1], WARP_ATTR)) in plans:
+            elif not paths and om.MFnDependencyNode(now[1].node()).findPlug(WARP_ATTR, False).asString() in plans:
                 continue                                 # its rig is unloaded: held again when it is back
-            found.append((obj, owner if owner in plans else None))
+            found.append((obj, now, owner if owner in plans else None))
         state["busy"] = True
         try:
             with _not_recorded_for_undo():
+                outputs = {}
                 for char_id, plan in plans.items():
-                    warps[char_id] = _write_warp(char_id, warps.get(char_id), plan["keys"])
+                    outputs[char_id] = _plug(_write_warp(char_id, warps.get(char_id), plan["keys"]) + ".output")
                 changes = []
-                for obj, owner in found:
-                    change = _change(om.MFnDependencyNode(obj), warps[owner] if owner else None)
+                for obj, now, owner in found:
+                    change = _change(now, outputs.get(owner))
                     if change == ("other",):
                         info[owner]["other"] += 1
                         info[owner]["curves"] -= 1
@@ -516,17 +581,34 @@ def project() -> Dict[str, dict]:
                     if change:
                         changes.append((obj, change))
                     if owner:
-                        points, locks = _points(obj)
-                        curves[om.MFnDependencyNode(obj).uuid().asString()] = {"char": owner, "points": points,
-                                                                             "locks": locks}
+                        uid = om.MFnDependencyNode(obj).uuid().asString()
+                        if uid in read:
+                            curves[uid] = dict(read[uid], char=owner)
+                        else:
+                            points, locks = _points(obj)
+                            curves[uid] = {"char": owner, "points": points, "locks": locks}
                 if changes:
                     _ensure_node()
                     _apply_changes(changes)
         finally:
             state["busy"] = False
-    state.update(plans=plans, info=info, curves=curves)
+    state.update(plans=plans, info=info, curves=curves, unit=om.MTime.uiUnit())
     _tell("changed")
     return info
+
+
+def _read_already() -> Dict[str, dict]:
+    """The curves whose keys are known as they are now: every edit is noted (_edited), so only the others are read
+    again. A character with a key on every frame has millions of them."""
+    state = _state()
+    if state["rescan"] or state["unit"] != om.MTime.uiUnit():
+        return {}
+    known = dict(state["curves"])
+    for handles in state["touched"].values():
+        for handle in handles:
+            if handle.isValid() and handle.isAlive():
+                known.pop(om.MFnDependencyNode(handle.object()).uuid().asString(), None)
+    return known
 
 
 def _fix_origin() -> None:
@@ -637,6 +719,7 @@ def flush() -> List[dict]:
         if state["rescan"] or _text(CHOICES_ATTR) != (state["choices"] or ""):
             project()
     except Exception as exc:                      # never break the user's keying
+        state["rescan"] = True                    # what was noted is lost: read everything the next time
         cmds.warning(u"SyncBridge（キャラのコマ割り）: %s" % exc)
     if moves:
         _tell("keys", {"moves": moves})
@@ -644,7 +727,7 @@ def flush() -> List[dict]:
 
 
 def _follow(touched: dict) -> List[dict]:
-    state = _state()
+    state, hold = _state(), koma_hold.enabled()
     frames: Dict[str, set] = {}
     alive: Dict[str, om.MObject] = {}
     for handle, frame in [(h, key[1]) for key, handles in touched.items() for h in handles]:
@@ -659,17 +742,17 @@ def _follow(touched: dict) -> List[dict]:
         frames.setdefault(uid, set())
         if frame is not None:
             frames[uid].add(frame)
-    roots, warps, changes, moves = None, None, [], []
+    roots, outputs, changes, moves = None, {}, [], []
     for uid, obj in alive.items():
         fn = om.MFnDependencyNode(obj)
         known = state["curves"].get(uid)
         if known is None:                         # a new curve: a character's?
             if roots is None:
-                roots, warps = _roots(stored()), _warps()
+                roots, outputs = _roots(stored()), dict((i, _plug(n + ".output")) for i, n in _warps().items())
             owner = core.owner_of(_driven_paths(obj), roots)
             if owner not in state["plans"] or _usable(fn):
                 owner = None
-            change = _change(fn, warps.get(owner) if owner else None)
+            change = _change(_input(fn), outputs.get(owner))
             if change and change != ("other",):
                 changes.append((obj, change))
             if owner is None or change == ("other",):
@@ -678,15 +761,21 @@ def _follow(touched: dict) -> List[dict]:
             state["info"][owner]["curves"] += 1
         points, locks = _points(obj)
         plan = state["plans"][known["char"]]
-        held = [f for f in frames[uid] if plan["cover"][0] <= f <= plan["cover"][1]
-                and abs(core.shown_frame(plan["keys"], f) - f) > core.TIME_TOL]
-        for frame, moved in core.moved_keys(known["points"], points, held):
+        looked = []
+        for frame in frames[uid]:
+            if plan["cover"][0] <= frame <= plan["cover"][1]:
+                shown = core.shown_frame(plan["keys"], frame)
+                if abs(shown - frame) > core.TIME_TOL or (hold and shown in plan["pictures"]):
+                    looked.append(frame)
+        for frame, moved in core.moved_keys(known["points"], points, looked):
             shown = core.shown_frame(plan["keys"], frame)
             moves.append({"char": known["char"], "curve": fn.name(), "uid": uid, "frame": frame, "to": shown,
                           "value": _ui_value(fn.typeName, moved["value"]),
                           "had": None if moved["had"] is None else _ui_value(fn.typeName, moved["had"]),
                           "keyed": any(abs(t - shown) <= core.TIME_TOL for t, _v in points),
-                          "unlock": _was_unlocked(known, frame)})
+                          "unlock": _was_unlocked(known, frame),
+                          # (nothing is known of the poses of a channel before its first key)
+                          "pictures": plan["pictures"] if hold and known["points"] and shown in plan["pictures"] else None})
         known["points"], known["locks"] = points, locks
     state["busy"] = True
     try:
@@ -694,8 +783,15 @@ def _follow(touched: dict) -> List[dict]:
             _ensure_node()
             with _not_recorded_for_undo():
                 _apply_changes(changes)
+        plain, held = koma_hold.find_work(moves) if hold else (moves, [])
+        moves = plain + held
         if moves:
-            _move_keys(moves)
+            cmds.undoInfo(openChunk=True, chunkName=FOLLOW_CHUNK)
+            try:
+                _move_keys(plain)
+                koma_hold.move_keys(held)
+            finally:
+                cmds.undoInfo(closeChunk=True)
             for move in moves:
                 known = state["curves"][move["uid"]]
                 known["points"], known["locks"] = _points(alive[move["uid"]])
@@ -711,22 +807,18 @@ def _was_unlocked(known: dict, frame: float) -> bool:
 
 
 def _move_keys(moves: List[dict]) -> None:
-    cmds.undoInfo(openChunk=True, chunkName=FOLLOW_CHUNK)
-    try:
-        for m in moves:
-            curve, at, to = m["curve"], (m["frame"], m["frame"]), (m["to"], m["to"])
-            if m["keyed"]:                        # its tangents stay as they are
-                cmds.keyframe(curve, edit=True, time=to, valueChange=m["value"])
-            else:
-                cmds.setKeyframe(curve, time=m["to"], value=m["value"])
-            if m["had"] is None:
-                cmds.cutKey(curve, time=at, clear=True)
-            else:                                 # the key hidden at this frame gets its own pose back
-                cmds.keyframe(curve, edit=True, time=at, valueChange=m["had"])
-                if m["unlock"]:
-                    cmds.keyTangent(curve, edit=True, time=at, lock=False)
-    finally:
-        cmds.undoInfo(closeChunk=True)
+    for m in moves:
+        curve, at, to = m["curve"], (m["frame"], m["frame"]), (m["to"], m["to"])
+        if m["keyed"]:                            # its tangents stay as they are
+            cmds.keyframe(curve, edit=True, time=to, valueChange=m["value"])
+        else:
+            cmds.setKeyframe(curve, time=m["to"], value=m["value"])
+        if m["had"] is None:
+            koma_hold.cut_key(curve, m["frame"])
+        else:                                     # the key hidden at this frame gets its own pose back
+            cmds.keyframe(curve, edit=True, time=at, valueChange=m["had"])
+            if m["unlock"]:
+                cmds.keyTangent(curve, edit=True, time=at, lock=False)
 
 
 # ---- undo, scenes, ranges ---------------------------------------------------------------------------------
@@ -753,7 +845,8 @@ def _on_scene() -> None:
                  tried=None, next=0.0)
     store = stored()
     for key, remap in store["remaps"].items():
-        state["prints"][key] = remap.get("print")
+        if "keys" in remap:                       # read by 0.1.22: once more, for the keys (D-58)
+            state["prints"][key] = remap.get("print")
     ids = [item["id"] for item in store["characters"]]
     unused = [node for char_id, node in _warps().items() if char_id not in ids]
     project()
@@ -776,7 +869,7 @@ def _on_time_unit() -> None:
 def refresh() -> None:
     """The range or the Origin frame changed: only the time curves, not a new look at the scene's curves."""
     state = _state()
-    if not state["plans"]:
+    if not state["info"]:
         return
     store = stored()
     warps = _warps()
@@ -784,12 +877,14 @@ def refresh() -> None:
     try:
         with _not_recorded_for_undo():
             for item in store["characters"]:
-                old = state["plans"].get(item["id"])
-                if old is None:
+                old, remap = state["plans"].get(item["id"]), core.remap_of(store, item)
+                if remap is None or item["id"] not in state["info"]:
                     continue
-                plan = _plan(item, core.remap_of(store, item))
+                plan = _plan(item, remap)
+                state["info"][item["id"]].update((k, plan[k]) for k in SHOWN_OF_PLAN)
+                if old is None:                   # turned off: only its markers and numbers
+                    continue
                 state["plans"][item["id"]] = plan
-                state["info"][item["id"]].update((k, plan[k]) for k in ("held", "range", "first"))
                 if plan["keys"] != old["keys"]:
                     _write_warp(item["id"], warps.get(item["id"]), plan["keys"])
     finally:
@@ -816,6 +911,9 @@ def unwatch() -> None:
     state.update(callbacks=[], jobs=[], timer=None, pending=False)
     if refresh in timing.listeners:
         timing.listeners.remove(refresh)
+    from . import koma_markers
+    if koma_markers.on_koma in listeners:
+        listeners.remove(koma_markers.on_koma)
 
 
 def watch() -> None:
@@ -827,10 +925,13 @@ def watch() -> None:
     state["callbacks"] += [om.MSceneMessage.addCallback(kind, _on_reference) for kind in (
         om.MSceneMessage.kAfterLoadReference, om.MSceneMessage.kAfterUnloadReference, om.MSceneMessage.kAfterImport)]
     timing.listeners.append(refresh)
+    from . import koma_markers
+    listeners.append(koma_markers.on_koma)
     if not cmds.about(batch=True):
         for event, fn in (("Undo", _after_undo), ("Redo", _after_redo), ("SceneOpened", _on_scene),
                           ("NewSceneOpened", _on_scene), ("timeUnitChanged", _on_time_unit),
-                          ("playbackRangeChanged", refresh), ("playbackRangeSliderChanged", refresh)):
+                          ("playbackRangeChanged", refresh), ("playbackRangeSliderChanged", refresh),
+                          ("SelectionChanged", koma_markers.on_selection)):
             state["jobs"].append(cmds.scriptJob(event=[event, fn]))
         timer = _qt()[0].QTimer()
         timer.setInterval(TICK_MS)
@@ -973,13 +1074,16 @@ def scene_nodes() -> List[str]:
 def release() -> int:
     """Disconnect every time curve, undoable (inside the cleanup's chunk): the curves play their own keys again.
     Returns how many curves were held."""
-    changes = [(obj, ("free",)) for obj in _all_time_curves()
-               if _input(om.MFnDependencyNode(obj))[0] == "warp"
-               and not om.MFnDependencyNode(obj).isFromReferencedFile]
+    changes = []
+    for obj in _all_time_curves():
+        fn = om.MFnDependencyNode(obj)
+        kind, source = _input(fn)
+        if kind == "warp" and not fn.isFromReferencedFile:
+            changes.append((obj, ("free", source)))
     state = _state()
     state["busy"] = True
     try:
-        _apply_changes(changes)
+        _apply_changes(changes, undoable=True)
     finally:
         state["busy"] = False
     state.update(plans={}, info={}, curves={}, touched={}, choices=None)     # None: made again after an undo

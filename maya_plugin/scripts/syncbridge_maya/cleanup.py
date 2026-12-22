@@ -27,7 +27,8 @@ from typing import List, Optional
 
 from maya import cmds
 
-from . import comp_guide, key_markers, koma, layer_camera, layer_mapping, maya_markers, timing, viewer_camera
+from . import (comp_guide, key_markers, koma, koma_markers, layer_camera, layer_mapping, maya_markers, timing,
+               viewer_camera)
 
 PREFIXES = ("syncBridge", "SB_")
 
@@ -140,6 +141,7 @@ def run(keep_cameras: bool = True, backup: bool = True, live_stopped: bool = Fal
     viewer_camera.remove()
     comp_guide.clear()
     key_markers.remove_overlay()
+    koma_markers.clear()                          # display only (D-58)
     maya_markers.unwatch()
     cameras = dedicated_cameras()
     cmds.undoInfo(openChunk=True, chunkName="SyncBridge delivery cleanup")

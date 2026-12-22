@@ -88,6 +88,23 @@ class KomaViewTest(unittest.TestCase):
         self.view.show_frames({"k1": (3, 2)})
         self.assertEqual((len(renamed), len(enabled)), (1, 1))
 
+    def test_markers_check(self):
+        got = []
+        self.view.markers_changed.connect(got.append)
+        self.assertTrue(self.view.markers_check.isChecked())
+        self.view.markers_check.click()
+        self.view.set_data(dict(self.data, markers=False))                  # showing data asks for nothing
+        self.assertEqual((got, self.view.markers_check.isChecked()), ([False], False))
+
+    def test_hold_check(self):
+        got = []
+        self.view.hold_changed.connect(got.append)
+        self.assertFalse(self.view.hold_check.isChecked())                  # off until the user asks for it
+        self.view.hold_check.click()
+        self.view.set_data(dict(self.data, hold=True))                      # showing data asks for nothing
+        self.assertEqual((got, self.view.hold_check.isChecked()), ([True], True))
+        self.assertLessEqual(self.view.minimumSizeHint().width(), 316)
+
     def test_objects(self):
         got = []
         self.view.objects_remove_requested.connect(lambda i, names: got.append((i, names)))

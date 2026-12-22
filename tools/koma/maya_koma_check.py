@@ -23,7 +23,7 @@ from maya import cmds, mel                                      # noqa: E402
 
 import koma_scene as scene                                      # noqa: E402
 from syncbridge.core import koma as core                        # noqa: E402
-from syncbridge_maya import cleanup, koma, service, timing      # noqa: E402
+from syncbridge_maya import cleanup, koma, koma_markers, maya_markers, service, timing      # noqa: E402
 
 OUT = os.path.abspath(sys.argv[1])
 RESULTS = []
@@ -298,8 +298,8 @@ koma.project()
 check("reference unloaded: said, not broken", koma._state()["info"][IDS["charaA"]]["missing"] == ["charaA:char_rig"],
       (koma._state()["info"][IDS["charaA"]], koma.stored()["characters"][0]["members"]))
 compare("the other rig of the same file is not taken for it", reference, scene.poses(FRAMES, ("charaB",)), ("charaB",))
-check("its curves stay held", len([c for c in cmds.ls(type=scene_curves) if koma._input(
-    koma.om.MFnDependencyNode(koma._obj(c)))[1] == koma._warps()[IDS["charaA"]]]) == held_a)
+check("its curves stay held", len([c for c in cmds.ls(type=scene_curves) if cmds.connectionInfo(
+    c + ".input", sourceFromDestination=True) == koma._warps()[IDS["charaA"]] + ".output"]) == held_a)
 cmds.file(ref, loadReference=True)
 koma.flush()                                                # noted by the reference message
 compare("reference loaded again", reference, scene.poses(FRAMES))
@@ -316,10 +316,14 @@ cmds.delete("CHARACTERS")
 koma.project()
 
 # -- 10. the delivery cleanup, all rows removed ----------------------------------------------------------------------------------------
+cmds.select("charaA:arm_ctrl")
+koma_markers.on_selection()
+check("markers of the selected character", len(koma_markers.our_bookmarks()) > 10)
 found = cleanup.inventory()
 check("cleanup: found", found["characters"] == 3 and any(u"コマ割り" in x for x in cleanup.summary_lines(found)))
 result = cleanup.run()
-check("cleanup: nothing of ours is left", not koma._warps() and not koma.exists() and not result["leftovers"],
+check("cleanup: nothing of ours is left", not koma._warps() and not koma.exists() and not result["leftovers"]
+      and not koma_markers.our_bookmarks(),
       cleanup.result_text(result).split("\n")[0])
 compare("cleanup", reference, scene.poses(FRAMES), held=False)
 check("cleanup: inputs and keys as before", scene.curve_state() == curves)
@@ -340,6 +344,117 @@ cmds.file(save=True, type="mayaAscii", force=True)
 cmds.file(saved.replace("saved", "removed"), open=True, force=True)
 koma._on_scene()
 check("they are gone when the scene is opened again", koma._warps() == {}, koma._warps())
+
+# -- 10b. edits between the looks at the scene: a curve's keys are read once and noted from then on ------------------------
+cmds.file(saved, open=True, force=True)
+koma._on_scene()
+rot = curve_of(body + ".rotateZ")
+kept, state = values(rot), scene.curve_state()
+cmds.currentTime(3)
+for turn, value in enumerate((40.0, 55.0)):
+    cmds.setKeyframe(body, attribute="rotateZ", value=value)
+    koma.flush()
+    now = values(rot)
+    check("key %d after a look: to 2, the key at 3 stays" % turn, abs(now[2.0] - value) < 1e-9 and now.get(3.0) == kept.get(3.0),
+          (now.get(2.0), now.get(3.0), kept.get(3.0)))
+    koma.set_enabled(IDS["charaC"], bool(turn))              # another character: the scene is looked at again
+cmds.keyframe(rot, edit=True, time=(2, 2), valueChange=61.0)
+koma.project()                                               # before the edit was followed
+cmds.setKeyframe(body, attribute="rotateZ", value=62.0)
+koma.flush()
+check("an edit just before a look is not lost", abs(values(rot)[2.0] - 62.0) < 1e-9 and values(rot).get(3.0) == kept.get(3.0),
+      (values(rot).get(2.0), values(rot).get(3.0)))
+now = scene.curve_state()
+check("only that curve changed", [c for c in now if now[c] != state[c]] == [rot], [c for c in now if now[c] != state[c]])
+
+# a curve locked while it is held
+cmds.lockNode(rot, lock=True)
+koma.project()
+check("locked while held: still held", koma._state()["info"][IDS["charaA"]]["locked"] == 0 and cmds.connectionInfo(
+    rot + ".input", sourceFromDestination=True).startswith(koma._warps()[IDS["charaA"]]))
+koma.remove_characters([IDS["charaA"]])
+check("locked, then taken out: free, and locked as before", cmds.connectionInfo(rot + ".input", sourceFromDestination=True) == ""
+      and cmds.lockNode(rot, q=True) == [True])
+compare("one taken out: the others stay held", reference, scene.poses(FRAMES, ("charaB", "charaC")), ("charaB", "charaC"))
+
+# -- 10c. the Time Remap's keys of the selected character on the Time Slider (D-58) -----------------------------------------
+def marks_now(*selection):
+    """The bookmarks after this selection: [(frame, name)]."""
+    cmds.select(selection) if selection else cmds.select(clear=True)
+    koma_markers.on_selection()                              # the SelectionChanged event of Maya's window
+    return koma_markers._shown(koma_markers.our_bookmarks())
+
+
+named = scene.key_marks
+cmds.file(saved, open=True, force=True)
+koma._on_scene()
+ROW_A, ROW_B = [core.character(koma.stored(), IDS[n])["name"] for n in ("charaA", "charaB")]       # one was renamed above
+maya_markers.add(10)
+maya_markers.update()
+check("nothing selected: no markers", marks_now() == [])
+got = marks_now("charaA:arm_ctrl")
+check("a control of A: the keys of A's Time Remap", got == named("charaA", ROW_A), (len(got), got[:3]))
+check("the prop of B: B's", marks_now("handle_loc") == named("charaB", ROW_B))
+check("a vertex of A", marks_now("charaA:body_mesh.vtx[3]") == named("charaA", ROW_A))
+check("two characters: the one selected last", marks_now("charaA:arm_ctrl", "charaB:arm_ctrl") == named("charaB", ROW_B)
+      and marks_now("charaB:arm_ctrl", "charaA:arm_ctrl") == named("charaA", ROW_A))
+check("with something of no character", marks_now("charaA:arm_ctrl", "BG_town") == named("charaA", ROW_A))
+check("the BG only: none", marks_now("BG_town") == [])
+cmds.select("charaA:arm_ctrl")
+steps = (cmds.undoInfo(q=True, undoName=True), cmds.undoInfo(q=True, undoQueueEmpty=True))
+cmds.file(modified=False)
+koma_markers.on_selection()
+check("not an undo step, and the scene is not changed by it", len(koma_markers.our_bookmarks()) > 10 and steps == (
+    cmds.undoInfo(q=True, undoName=True), cmds.undoInfo(q=True, undoQueueEmpty=True)) and not cmds.file(q=True, modified=True))
+check("the markers made in Maya stay", maya_markers._bookmark_frames() == [10.0])
+t0 = time.time()
+for _ in range(10):
+    marks_now("charaB:arm_ctrl")
+    marks_now("charaA:arm_ctrl")
+print("## one change of the selection: %.1f ms" % ((time.time() - t0) / 20 * 1000))
+koma.set_enabled(IDS["charaA"], False)
+check("the timing turned off: the keys are still shown", marks_now("charaA:arm_ctrl") == named("charaA", ROW_A))
+origin = timing.origin()
+timing.set_origin(origin + 10)
+check("the Origin frame moves them, also when it is off", [f for f, _n in koma_markers._shown(koma_markers.our_bookmarks())]
+      == [f for f, _n in named("charaA", ROW_A, 10)])
+timing.set_origin(origin)
+koma.set_enabled(IDS["charaA"], True)
+ae.layers[0]["numbers"] = scene._hold([0, 0, 0, 0, 0, 5])
+koma.ask()
+check("changed in AE: they follow", [f for f, _n in koma_markers._shown(koma_markers.our_bookmarks())] == [
+    float(6 * i + k) for i in range(8) for k in (1, 6)])
+ae.layers[0]["numbers"] = list(scene.TIMINGS["charaA"])
+koma.ask()
+koma_markers.set_enabled(False)
+check("turned off in the panel: none", koma_markers.our_bookmarks() == [] and marks_now("charaA:arm_ctrl") == [])
+koma_markers.set_enabled(True)
+check("turned on: there at once", koma_markers._shown(koma_markers.our_bookmarks()) == named("charaA", ROW_A))
+cmds.file(rename=saved.replace("saved", "marks"))
+cmds.file(save=True, type="mayaAscii", force=True)
+with open(cmds.file(q=True, sceneName=True), encoding="utf-8", errors="replace") as f:
+    text = f.read()
+check("not in the saved file; Maya's own marker is", koma_markers.TAG_ATTR not in text and maya_markers.TAG_ATTR in text)
+check("after saving they are still there", len(koma_markers.our_bookmarks()) == len(named("charaA", ROW_A)))
+koma.remove_characters([IDS["charaA"]])
+check("taken out of the list: none", koma_markers.our_bookmarks() == [])
+cmds.undo()
+koma._after_undo()
+check("undone: back", koma_markers._shown(koma_markers.our_bookmarks()) == named("charaA", ROW_A))
+# a reading made with 0.1.22 has no keys: where the picture changes, until AE is asked once more
+ae.old_panel = True
+koma.ask(manual=True)
+check("an AE panel without the keys: where the picture changes", "keys" not in koma.stored()["remaps"][("id", 12, 101)]
+      and marks_now("charaA:arm_ctrl") == named("charaA", ROW_A))
+ae.old_panel, ae.queries = False, []
+koma._on_scene()
+koma.ask()
+koma.ask()
+check("asked for the keys once", "keys" in koma.stored()["remaps"][("id", 12, 101)] and [
+    [q["print"] is None for q in query["layers"]] for query in ae.queries] == [[True] * 3, [False] * 3], len(ae.queries))
+cmds.file(new=True, force=True)
+koma._on_scene()
+check("a new scene: none", koma_markers.our_bookmarks() == [])
 
 # -- 11. frame rates, on the saved scene ----------------------------------------------------------------------------------------------------
 cmds.file(saved, open=True, force=True)

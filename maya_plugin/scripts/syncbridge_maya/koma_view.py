@@ -216,6 +216,8 @@ class KomaView(QtWidgets.QWidget):
     first_changed = QtCore.Signal(str, object)
     all_enabled_changed = QtCore.Signal(bool)
     follow_changed = QtCore.Signal(bool)
+    markers_changed = QtCore.Signal(bool)          # the selected character's keys on the Time Slider (D-58)
+    hold_changed = QtCore.Signal(bool)             # correcting a picture changes that picture only (D-59)
     update_requested = QtCore.Signal()
 
     def __init__(self, parent=None):
@@ -235,6 +237,20 @@ class KomaView(QtWidgets.QWidget):
         self.follow_check.setToolTip(u"オン: AE のタイムリマップを変えると、数秒でこのシーンにも入ります。\n"
                                      u"オフ: 「AE から更新」を押したときだけ入ります。\nどちらも AE は読むだけで、何も変えません")
         self.follow_check.clicked.connect(lambda on: self.follow_changed.emit(bool(on)))
+        self.markers_check = QtWidgets.QCheckBox(u"選択中のキャラのリマップのキー位置を出す")
+        self.markers_check.setToolTip(u"オン: Maya で選んだコントローラーのキャラクターの、AE のタイムリマップのキーの位置を、\n"
+                                      u"タイムスライダーに緑のマーカーで出します。別のキャラクターを選ぶと切り替わり、\n"
+                                      u"キャラクターのものを何も選んでいないときは消えます。\n"
+                                      u"表示だけです（シーンに保存されず、Ctrl+Z にも入りません）")
+        self.markers_check.clicked.connect(lambda on: self.markers_changed.emit(bool(on)))
+        self.hold_check = QtWidgets.QCheckBox(u"直した絵だけを変える（前後の絵を留める）")
+        self.hold_check.setToolTip(u"オン: ポーズを直してキーを打つと、ほかの絵が動かないように、前後の絵にも元のポーズのキーを足します。\n"
+                                   u"例: 1F・3F・5F を使っていて 4F で直すと、変わるのは 3F の絵だけです（5F にキーがなくても動きません）。\n"
+                                   u"キーを足すのは、AE のタイムリマップで使っているフレームだけです。\n"
+                                   u"オフ: ふつうの Maya と同じで、次のキーまでの間の絵も補間で変わります。\n"
+                                   u"動きを作っている間はオフ、仕上げで 1 枚だけ直すときにオンが向いています。\n"
+                                   u"はじめてキーを打つチャンネルは留められません（Maya と同じで、全体が変わります）")
+        self.hold_check.clicked.connect(lambda on: self.hold_changed.emit(bool(on)))
         self.update_btn = QtWidgets.QPushButton(u"AE から更新")
         self.update_btn.setToolTip(u"つないだレイヤーのタイムリマップを、今 AE から読み直します。\n"
                                    u"AE で開いているコンポのレイヤーも、プルダウンに読み直します")
@@ -297,6 +313,8 @@ class KomaView(QtWidgets.QWidget):
         layout.addLayout(self._row(self.comp_label, self.update_btn))
         layout.addWidget(self.tree, 1)
         layout.addLayout(self._row(self.add_btn, self.remove_btn, None))
+        layout.addWidget(self.markers_check)
+        layout.addWidget(self.hold_check)
         layout.addWidget(self.problems)
         layout.addWidget(self.status)
         self.set_data({})
@@ -313,15 +331,17 @@ class KomaView(QtWidgets.QWidget):
 
     # -- data in ----------------------------------------------------------------------------------
     def set_data(self, data: dict) -> None:
-        """{"enabled", "following", "connected": AE is there, "comp": {id, name} or None, "candidates": [layer],
+        """{"enabled", "following", "markers", "hold", "connected": AE is there, "comp": {id, name} or None, "candidates": [layer],
         "others": layers without a Time Remap, "problem": text about AE or None,
         "characters": [{"id", "name", "enabled", "link", "link_by", "members", "first_frame", "read": it has a
         reading, "info": koma.project()'s, "error": text or None}]}"""
-        self._data = data = dict({"enabled": True, "following": True, "connected": False, "comp": None, "candidates": [],
+        self._data = data = dict({"enabled": True, "following": True, "markers": True, "hold": False, "connected": False, "comp": None,
+                                  "candidates": [],
                                   "others": 0, "problem": None, "characters": []}, **data)
         self._filling = True
         try:
-            for check, value in ((self.enabled_check, data["enabled"]), (self.follow_check, data["following"])):
+            for check, value in ((self.enabled_check, data["enabled"]), (self.follow_check, data["following"]),
+                                 (self.markers_check, data["markers"]), (self.hold_check, data["hold"])):
                 check.blockSignals(True)
                 check.setChecked(bool(value))
                 check.blockSignals(False)

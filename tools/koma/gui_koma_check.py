@@ -31,7 +31,7 @@ sys.path[:0] = [os.path.join(REPO, "tools", "koma"), os.path.join(REPO, "src"),
 STATE = {"finished": False, "results": []}
 FRAMES = list(range(-3, 56))
 WIDTH = 380                                # the panel's smallest width
-LIMIT_MS = 75 * 1000
+LIMIT_MS = 90 * 1000
 STEP_MS = 350
 
 
@@ -72,9 +72,9 @@ def keys(curve):
 
 # -- steps ---------------------------------------------------------------------------------------------------------------
 def build():
-    global scene, koma, service, ui
+    global scene, koma, koma_hold, koma_markers, service, ui
     import koma_scene as scene
-    from syncbridge_maya import koma, service, ui
+    from syncbridge_maya import koma, koma_hold, koma_markers, service, ui
     log("evaluation %s, cached playback %s, autoKey %s" % (
         cmds.evaluationManager(q=True, mode=True), cmds.optionVar(q="cachedPlaybackEnable")
         if cmds.optionVar(exists="cachedPlaybackEnable") else "?", cmds.autoKeyframe(q=True, state=True)))
@@ -95,7 +95,7 @@ def open_panel():
     names = [panel.tabs.tabText(i) for i in range(panel.tabs.count())]
     panel.tabs.setCurrentIndex(names.index(u"キャラのコマ割り"))
     check("the panel follows the scene (all events exist)", u"始められません" not in panel.log.toPlainText()
-          and len([j for j in koma._state()["jobs"] if j and cmds.scriptJob(exists=j)]) == 7, panel.log.toPlainText())
+          and len([j for j in koma._state()["jobs"] if j and cmds.scriptJob(exists=j)]) == 8, panel.log.toPlainText())
     bar = panel.tabs.tabBar()
     log("widths: tab bar wants %d, dialog minimum %d, now %d; per tab %s" % (
         sum(bar.tabSizeHint(i).width() for i in range(bar.count())) if hasattr(bar, "tabSizeHint_") else bar.sizeHint().width(),
@@ -146,6 +146,59 @@ def picture():
 
 def picture_wide():
     grab("panel_440")
+
+
+def slider(name):
+    """The Time Slider as Maya draws it."""
+    control = omui.MQtUtil.findControl(mel.eval("$sbTmp = $gPlayBackSlider"))
+    wrapInstance(int(control), QtWidgets.QWidget).grab().save(os.path.join(OUT, name + ".png"))
+
+
+def marked(label, name):
+    """The markers on the Time Slider are those of this character (None: there are none)."""
+    got = koma_markers._shown(koma_markers.our_bookmarks())
+    row = dict((n, r[0]) for n, r in zip(("charaA", "charaB", "charaC"), rows()))
+    check("markers: " + label, got == (scene.key_marks(name, row[name]) if name else []), (len(got), got[:2]))
+
+
+def select_a():
+    cmds.select("charaA:arm_ctrl")
+
+
+def selected_a():
+    marked("a control of A", "charaA")
+    slider("slider_a")
+    cmds.select("charaB:body_ctrl")
+
+
+def selected_b():
+    marked("a control of B", "charaB")
+    slider("slider_b")
+    mel.eval('evalDeferred "undo"')
+
+
+def selection_undone():
+    marked("Ctrl+Z of the selection: A's again", "charaA")
+    mel.eval('evalDeferred "redo"')
+
+
+def selection_redone():
+    marked("redo is still there: B's", "charaB")
+    cmds.select("BG_town")
+
+
+def selected_bg():
+    marked("the BG", None)
+    slider("slider_none")
+    cmds.select("charaA:arm_ctrl")
+
+
+def markers_off():
+    STATE["panel"].koma.markers_check.click()
+    marked("turned off", None)
+    STATE["panel"].koma.markers_check.click()
+    marked("turned on", "charaA")
+    grab("panel_markers")
 
 
 def playing():
@@ -247,6 +300,76 @@ def skey_undone():
     check("one Ctrl+Z after S", dict((c, keys(c)) for c in STATE["had5"]) == STATE["had5"])
 
 
+HELD = "charaB:body_ctrl.rotateZ"
+
+
+def seen():
+    """The values at the pictures of B (D-59)."""
+    return dict((1 + n, cmds.getAttr(HELD, time=1 + n)) for n in set(scene.TIMINGS["charaB"]))
+
+
+def go_to(frame):
+    """Not a step to undo."""
+    cmds.undoInfo(stateWithoutFlush=False)
+    cmds.currentTime(frame)
+    cmds.undoInfo(stateWithoutFlush=True)
+
+
+def hold_on():
+    cmds.cutKey(HELD, time=(2, 40), clear=True)                   # few keys: the in-betweens are interpolated
+
+
+def hold_key():
+    STATE["panel"].koma.hold_check.click()
+    STATE["held"] = cmds.listConnections(HELD, s=True, d=False, type="animCurve")[0]
+    STATE["held_keys"], STATE["seen"] = keys(STATE["held"]), seen()
+    go_to(5)
+    mel.eval('evalDeferred "setKeyframe -v 40 %s"' % HELD)
+
+
+def hold_keyed():
+    now, before, kept = seen(), STATE["seen"], keys(STATE["held"])
+    check("only the corrected picture changes", [p for p in sorted(now) if abs(now[p] - before[p]) > 1e-6] == [4] and abs(now[4] - 40) < 1e-6,
+          [(p, round(before[p], 3), round(now[p], 3)) for p in sorted(now) if abs(now[p] - before[p]) > 1e-6])
+    check("a key on the next picture, none on a frame that is not used", sorted(set(kept) - set(STATE["held_keys"])) == [4.0, 7.0], sorted(kept)[:8])
+    check("told in the panel: the kept picture", u"7F にもキーを足しました" in STATE["panel"].koma.status.text(), STATE["panel"].koma.status.text())
+    grab("panel_hold")
+    STATE["held_after"] = kept
+    mel.eval('evalDeferred "undo"')
+
+
+def hold_undone():
+    check("one Ctrl+Z takes the correction and the kept keys back", keys(STATE["held"]) == STATE["held_keys"], sorted(keys(STATE["held"]))[:8])
+    mel.eval('evalDeferred "redo"')
+
+
+def hold_redone():
+    check("one redo brings them", keys(STATE["held"]) == STATE["held_after"], sorted(keys(STATE["held"]))[:8])
+    mel.eval('evalDeferred "undo"')
+
+
+def hold_own():
+    """A key on a frame that shows itself: Maya's own key and ours are one step too."""
+    go_to(4)
+    mel.eval('evalDeferred "setKeyframe -v -40 %s"' % HELD)
+
+
+def hold_own_keyed():
+    now, before = seen(), STATE["seen"]
+    check("keyed at its own frame", [p for p in sorted(now) if abs(now[p] - before[p]) > 1e-6] == [4], sorted(keys(STATE["held"]))[:8])
+    mel.eval('evalDeferred "undo"')
+
+
+def hold_own_undone():
+    check("one Ctrl+Z again", keys(STATE["held"]) == STATE["held_keys"], sorted(keys(STATE["held"]))[:8])
+    STATE["panel"].koma.hold_check.click()
+    mel.eval('evalDeferred "undo"')                               # the cut of hold_on
+
+
+def hold_over():
+    check("back to all keys", len(keys(STATE["held"])) > 20 and not koma_hold.enabled(), len(keys(STATE["held"])))
+
+
 def ae_changes():
     STATE["ae"].layers[1]["numbers"] = scene._hold([0, 0, 0, 0, 4, 4])
     STATE["changed_at"] = time.time()
@@ -318,8 +441,11 @@ def without_panel():
 
 
 STEPS = [build, open_panel, wait, add_rows, wait, wait, add_prop, wait, linked, wait, picture, wait, picture_wide,
-         playing, wait, wait, wait, wait, wait, wait, played, autokey, wait, keyed, wait, undone, wait, redone, wait,
-         before_skey, skey, wait, skeyed, wait, skey_undone, ae_changes, wait_for_ae, wait, switch_off, wait, undo_off,
+         select_a, wait, selected_a, wait, selected_b, wait, selection_undone, wait, selection_redone, wait, selected_bg, wait,
+         markers_off, playing, wait, wait, wait, wait, wait, wait, played, autokey, wait, keyed, wait, undone, wait, redone, wait,
+         before_skey, skey, wait, skeyed, wait, skey_undone,
+         hold_on, wait, hold_key, wait, hold_keyed, wait, hold_undone, wait, hold_redone, wait, hold_own, wait, hold_own_keyed,
+         wait, hold_own_undone, wait, hold_over, ae_changes, wait_for_ae, wait, switch_off, wait, undo_off,
          pictures, save_open, wait, new_scene, wait, opened, close_panel, wait, without_panel]
 
 

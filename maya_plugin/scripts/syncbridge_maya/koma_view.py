@@ -241,6 +241,7 @@ class KomaView(QtWidgets.QWidget):
         self.markers_check.setToolTip(u"オン: Maya で選んだコントローラーのキャラクターの、AE のタイムリマップのキーの位置を、\n"
                                       u"タイムスライダーに緑のマーカーで出します。別のキャラクターを選ぶと切り替わり、\n"
                                       u"キャラクターのものを何も選んでいないときは消えます。\n"
+                                      u"別のレイヤーにリンクしているなど、式があるときは、絵が変わるフレームに出します。\n"
                                       u"表示だけです（シーンに保存されず、Ctrl+Z にも入りません）")
         self.markers_check.clicked.connect(lambda on: self.markers_changed.emit(bool(on)))
         self.hold_check = QtWidgets.QCheckBox(u"直した絵だけを変える（前後の絵を留める）")

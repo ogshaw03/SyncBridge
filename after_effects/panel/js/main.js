@@ -83,7 +83,8 @@
                               title: 'アクティブなコンポの幅と高さを、Maya のビューに枠で表示します（レンダー解像度の中央に等倍）' }),
         markers: el('button', { 'class': 'half', text: 'リマップのキー位置',
                                 title: '選択中のレイヤーのタイムリマップのキーの位置を、Maya のタイムスライダー（ブックマーク）と' +
-                                       'ビューにマーカーで表示します。Maya のシーンに保存されます（Origin frame を使います）' }),
+                                       'ビューにマーカーで表示します。Maya のシーンに保存されます（Origin frame を使います）。' +
+                                       '別のレイヤーにリンクしているなど、式があるときは、絵が変わるフレームに表示します' }),
         // scene settings (D-21) and time slider sync (D-22)
         settingChecks: {},
         settingsToAe: el('button', { 'class': 'half', text: '← Maya から',

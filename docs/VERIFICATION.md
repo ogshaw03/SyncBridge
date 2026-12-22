@@ -123,14 +123,14 @@ Select-String -Path "$out\script_editor.txt" -Pattern "SyncBridge"      # プラ
 | 道具 | 内容 |
 |---|---|
 | `koma_scene.py` | 検証用シーン（同じリグのリファレンス 2 つ、シーンのリグ、コンストレイン・スキン・クラスター・アニメーションレイヤー・ロック）と AE の代役 |
-| `maya_koma_check.py <出力先>` | mayapy の通し（164 項目。D-58 のマーカー、0.1.23 で保存したシーンからの切り替えを含む） |
+| `maya_koma_check.py <出力先>` | mayapy の通し（170 項目。D-58 のマーカー、0.1.23 で保存したシーンからの切り替え、AE でリンクしたレイヤーを含む） |
 | `maya_koma_panel_check.py <出力先>` | mayapy + Qt offscreen で本物のパネルを操作して撮る（43 項目）。出力をファイルに流すときは `PYTHONIOENCODING=utf-8` |
 | `maya_koma_hold_check.py <出力先>` | mayapy: 前後の絵を留める設定（D-59、35 項目）。不規則な 64 本のカーブを 5 種のコマ割りで直し、直した絵だけが変わるか・足したキーが使いのフレームだけか・取り消しを見る。`KOMA_SEED` で別の乱数 |
 | `koma_load.py <スクラッチ>` | 重さの計測: 3 体 × 3000 カーブのシーンを作り、操作ごとの時間を測る（mayapy）。`SF_REPO` で別の版も測れる |
 | `gui_koma_load_check.py` | 重さの計測: 同じシーンで、GUI の Maya が固まる時間・再生の 1 周目・キャッシュが溜まる時間・その後の再生を測る（`-name komaload`、`SF_KOMA_SCENE`、`SF_KOMA_TOOLS`） |
 | `gui_koma_check.py` | GUI の Maya で自動操作（56 項目。タイムスライダーの目盛りに SyncBridge のキーが出ないことを含む）。maya-verify スキルの `run_gui.ps1` で `-name koma`（スクラッチに写して流す） |
 | `ae_koma_check.jsx` / `.py` | AE 本体での実測（44 項目、924 フレームの絵との比較。キーの位置を含む）。6 章 |
-| `gui_koma_real_ae_check.py` | 本物の AE のパネル → 本物のハブ → GUI の Maya（35 項目）。6 章 |
+| `gui_koma_real_ae_check.py` | 本物の AE のパネル → 本物のハブ → GUI の Maya（41 項目）。6 章 |
 
 ## 4. 画面のモック（見た目を変える前に利用者に見せる）
 
@@ -188,6 +188,11 @@ py -3 tools\koma\ae_koma_check.py compare "$s\ae_koma"         # AE が描いた
 - `CompItem.saveFrameToPng` は後から書き出される（スクリプトが終わってもファイルは増えていく）。最後のフレームができるまで待つ。
 - 書き出す PNG の値はプロジェクトの作業色空間と色深度による（リニア化した作業色空間ではリニアの値、32bpc ではその 1/10 で 16bit）。
 - **プロジェクトの設定を変えない。** 新規プロジェクトは直前の設定を引き継ぐ（H-AE-40）。変えたら元に戻してから閉じる。
+- **確認用の Maya は設定が空なので、`syncbridge_guide.py` を初めて読むときに「Untrusted Plugin Loading」（Allow / Deny）が出る。** 答えないと、
+  印を送る処理がそこで待ち、AE には「did not answer ... within 30 s」と出る（2026-12-22）。通しの確認は、始めに自分のプラグインだけ Allow を押す。
+- AE のパネルのボタンは、パネルが選択を読み直すまで無効のまま。レイヤーを選んだら、ボタンが有効になるのを待って押す。
+- `app.quit()` で AE が終わらないことがあった（2026-12-22、原因不明。プロジェクトは空でダイアログもない）。起動し直した AE では、
+  `app.scheduleTask('app.quit()', 300, false)` で終わった。
 - 同時につなぐ Maya は 1 つ（ハブは最後につないだ Maya へ送る）。2023 と 2024 は順に流す。
 
 最初に考えた案（2026-10）:

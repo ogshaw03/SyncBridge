@@ -122,7 +122,20 @@ class KeyFrames(unittest.TestCase):
     def test_a_reading_without_the_keys(self):
         # read by an AE panel of 0.1.22: where the picture changes
         self.assertEqual(self.marks([0, 1, 1, 3], None), [(1, 1), (2, 2), (4, 4)])
-        self.assertEqual(self.marks([0, 1, 1, 3], []), [])                  # an expression without keys
+        self.assertEqual(self.marks([0, 1, 1, 3], []), [])
+
+    def test_with_an_expression_where_the_picture_changes(self):
+        # linked to another layer (D-61): the AE panel tells None instead of the layer's own keys
+        def marks(numbers, **rates):
+            data = dict(answer(pictures(numbers), comp_fps=rates.get("comp_fps", 24.0)), keys=None)
+            r = koma.reading(data)
+            self.assertIn("keys", r)                                        # told: not read once more for them
+            return koma.key_frames(r, 24, 1, koma.frame_map(r, 24, 1, 1))
+        self.assertEqual(marks([0, 0, 2, 2, 2, 5, 6]), [(1, 1), (3, 3), (6, 6), (7, 7)])
+        self.assertEqual(marks([0, 0.5, 1, 1.5, 2]), [(1, 1), (3, 2), (5, 3)])     # half speed: a picture for two frames
+        self.assertEqual(marks([3, 3, 3]), [(1, 4)])
+        self.assertEqual(marks([4, 3, 3, 4]), [(1, 5), (2, 4), (4, 5)])            # backwards, and the same picture again
+        self.assertEqual(marks([0, 1, 1], comp_fps=12.0), [(1, 1), (3, 2)])
 
     def test_label(self):
         self.assertEqual(koma.key_label("charaA", 3, 8, 2), u"charaA キー 3/8  使い 2F")

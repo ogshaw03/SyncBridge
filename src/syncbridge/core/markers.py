@@ -3,16 +3,20 @@
 The keys of the selected layer's Time Remap are at comp times; they are placed on Maya
 scene frames with the same mapping as a transfer (jobs.mapping_context: origin frame,
 layer start), so a marker sits exactly where an AE -> Maya transfer puts the warp key.
-Each marker also carries the source frame shown at that key (the Time Remap value).
+Each marker also carries the source frame shown at that key (the Time Remap value). With an
+expression (e.g. linked to another layer) the pictures do not change at the layer's own keys:
+the markers are where they do (D-61).
 
 Pure functions, standard library only; used by the Maya adapter (bookmarks, data stored in
 the scene, viewport overlay).
 """
 from __future__ import annotations
 
+import math
 from typing import Dict, List, Optional
 
 from . import jobs
+from .koma import FRAME_EPS
 from .timebase import FrameRate
 
 MARKER_TOLERANCE = 0.5      # frames: the overlay shows a marker within half a frame of its key
@@ -20,7 +24,7 @@ MARKER_TOLERANCE = 0.5      # frames: the overlay shows a marker within half a f
 
 def _frame_text(value: float) -> str:
     rounded = round(value)
-    if abs(value - rounded) < 1e-6:
+    if abs(value - rounded) < FRAME_EPS:      # AE's expressions tell seconds in 32 bits: 64.000002 (H-AE-42)
         return "%d" % rounded
     return "%.2f" % value
 
@@ -28,6 +32,18 @@ def _frame_text(value: float) -> str:
 def marker_label(marker: dict) -> str:
     """'AE キー 3/8  素材 36f'"""
     return u"AE キー %d/%d  素材 %sf" % (marker["index"], marker["count"], _frame_text(marker["source_frame"]))
+
+
+def _picture_changes(values: List[float], comp_fps: FrameRate, source_fps: FrameRate) -> List[dict]:
+    """[{time, value}] of the comp frames where another source picture begins; values: one per comp frame."""
+    out: List[dict] = []
+    before = None
+    for index, value in enumerate(values):
+        picture = math.floor(value * float(source_fps.fraction) + FRAME_EPS)
+        if picture != before:
+            out.append({"time": index / float(comp_fps.fraction), "value": value})
+        before = picture
+    return out
 
 
 def from_ae_export(ae_data: dict, maya_fps, options: Optional[dict] = None) -> Dict[str, object]:
@@ -39,7 +55,14 @@ def from_ae_export(ae_data: dict, maya_fps, options: Optional[dict] = None) -> D
     """
     layer = ae_data.get("layer") or {}
     comp = ae_data.get("comp") or {}
+    source = layer.get("source") or {}
+    if source.get("frameRate"):
+        source_fps = FrameRate.from_ae(source["frameRate"])
+    else:
+        source_fps = jobs.ae_comp_fps(ae_data)
     keys = ae_data.get("keys") or []
+    if ae_data.get("frame_values"):           # only with an expression, from AE panels after 0.1.24
+        keys = _picture_changes(ae_data["frame_values"], jobs.ae_comp_fps(ae_data), source_fps)
     if not keys:
         raise ValueError(u"レイヤー「%s」のタイムリマップにキーがありません。" % layer.get("name", ""))
     try:
@@ -48,11 +71,6 @@ def from_ae_export(ae_data: dict, maya_fps, options: Optional[dict] = None) -> D
         raise ValueError("options: %s" % exc)
     fps = FrameRate(maya_fps)
     ctx = jobs.mapping_context(opts, fps, layer_start=layer.get("startTime"))
-    source = layer.get("source") or {}
-    if source.get("frameRate"):
-        source_fps = FrameRate.from_ae(source["frameRate"])
-    else:
-        source_fps = jobs.ae_comp_fps(ae_data)
     markers: List[dict] = []
     count = len(keys)
     for index, key in enumerate(sorted(keys, key=lambda k: k["time"]), 1):

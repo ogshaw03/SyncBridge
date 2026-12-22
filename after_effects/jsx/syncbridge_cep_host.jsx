@@ -515,10 +515,7 @@ var SBCep = (function () {
     //   (prints: with their prints, to tell passes of one character from other timings).
     //   focus (a button in Maya, not the reading every few seconds): when the panel has AE's focus,
     //   app.project.activeItem is null; the viewer is made active to ask again.
-    //   H-AE-38: AE shows the source picture whose time has begun (floor), and the value just after the
-    //   frame's own time is the one of a hold key on that frame (0.1.21: one ulp before it is the key before).
-    var AFTER_FRAME = 1e-6;             // seconds
-
+    //   H-AE-38: AE shows the source picture whose time has begun (floor).
     function openComp(focus) {
         var comp = app.project.activeItem, viewer;
         if (!(comp instanceof CompItem) && focus) {
@@ -533,14 +530,6 @@ var SBCep = (function () {
 
     function hasRemap(layer) {
         return !!(layer instanceof AVLayer && layer.source && layer.canSetTimeRemapEnabled && layer.timeRemapEnabled);
-    }
-
-    function remapValues(comp, prop) {
-        var out = [], count = Math.round(comp.duration * comp.frameRate), i;
-        for (i = 0; i < count; i++) {
-            out.push(prop.valueAtTime(i * comp.frameDuration + AFTER_FRAME, false));
-        }
-        return out;
     }
 
     // Asked every two seconds: the ease is read only where it shapes the time (hold and linear keys have none).
@@ -559,8 +548,11 @@ var SBCep = (function () {
         return out.join(';');
     }
 
+    // null with an expression (e.g. linked to another layer): the pictures do not change at the layer's own keys
+    // (H-AE-42), so Maya marks the frames where they do (D-61).
     function remapKeyTimes(prop) {
         var out = [], k;
+        if (prop.expressionEnabled) { return null; }
         for (k = 1; k <= prop.numKeys; k++) { out.push(prop.keyTime(k)); }
         return out;
     }
@@ -568,7 +560,8 @@ var SBCep = (function () {
     function remapPrint(comp, layer, prop) {
         var src = layer.source;
         var text = [comp.frameRate, comp.duration, src.id, src.name, src.frameRate, src.duration, remapKeys(prop)].join('|');
-        if (prop.expressionEnabled) { text += '|' + remapValues(comp, prop).join(','); }   // it may read anything
+        // It may read anything. "shown": scenes of 0.1.23 and 0.1.24 have the layer's own keys and are to be read again.
+        if (prop.expressionEnabled) { text += '|shown:' + SB.frameValues(comp, prop).join(','); }
         return text;
     }
 
@@ -607,7 +600,7 @@ var SBCep = (function () {
             out.comp = { frameRate: found.comp.frameRate, frameDuration: found.comp.frameDuration,
                          duration: found.comp.duration };
             out.source = remapSource(found.layer);
-            out.values = remapValues(found.comp, prop);
+            out.values = SB.frameValues(found.comp, prop);
             out.keys = remapKeyTimes(prop);
             return out;
         } catch (e) {

@@ -27,7 +27,7 @@ JSON Schema: [`schemas/exchange.v0.schema.json`](../schemas/exchange.v0.schema.j
 |---|---|---|
 | `maya.timewarp.export` | Maya `exchange.export_timewarp` | `curve_node`, `time_plug`, `enabled`, `native`（Maya 形式）, `samples`（フレーム）, `calibration`, `scene` |
 | `maya.timewarp.apply` | CLI `ae2maya` | `mode`, `context`, `native`, `report` |
-| `ae.timeremap.export` | AE `syncbridge_ae.jsx` Export / Apply 後の `*_after.json` | `comp`, `layer`, `keys`（AE 形式）, `samples`（コンプ秒 → ソース秒） |
+| `ae.timeremap.export` | AE `syncbridge_ae.jsx` Export / Apply 後の `*_after.json` | `comp`, `layer`, `keys`（AE 形式）, `samples`（コンプ秒 → ソース秒）。式が有効なときだけ `frame_values`（コンプの各フレームのソース秒。リマップのキー位置に使う、D-61） |
 | `ae.timeremap.apply` | CLI `maya2ae` | `mode`, `context`, `comp_fps`, `keys`, `report` |
 | `ae.probe.vectors` | CLI `probe-vectors` | `comp_fps`, `sample_oversample`, `vectors[{name, keys}]` |
 | `ae.probe.results` | AE `probe_ae.jsx` | `comp_fps`, `environment`, `results[{name, sentKeys, readKeys, times, values, error}]` |
@@ -121,7 +121,7 @@ mapping: --mode editable|precision --tol 0.1 --origin F --maya-in-origin F --may
 | `markers.apply.request` / `markers.apply.result` | サーバー ⇔ Maya | `{export, options}` / `{status, count, first, last, bookmarks, overlay, comp, layer}` |
 | `markers.result` | サーバー → 要求元 | `markers.apply.result` の内容 + `source`, `target` |
 | `remaps.request` | クライアント（Maya）→ サーバー | `{list, prints, focus, layers: [{comp_id, comp, layer_id, layer, print}]}`。D-57。「自動で追う」の間は 2 秒ごと。履歴に残さず、ログは DEBUG |
-| `remaps.export.request` / `remaps.export.result` | サーバー ⇔ AE | 同じ問い合わせ / `SBCep.layerRemaps()`（読むだけ）: `remaps`（`layers` の順。`{comp_id, comp_name, layer_id, layer, print}` に、print が違えば `comp: {frameRate, frameDuration, duration}`, `source: {id, name, kind, frameRate, duration, loop, file}`, `values`（コンプの各フレームでの素材の秒）, `keys`（タイムリマップのキーの時刻、コンプの秒。D-58。0.1.22 までのパネルの答えにはない）、同じなら `unchanged: true`、読めなければ `error, code, message`）。`list` のとき `comp`（AE で開いているコンプ。なければ null）, `candidates`（タイムリマップのあるレイヤー）, `others`（ほかのレイヤーの数）。`focus` はコンプの画面を前に出してから読む |
+| `remaps.export.request` / `remaps.export.result` | サーバー ⇔ AE | 同じ問い合わせ / `SBCep.layerRemaps()`（読むだけ）: `remaps`（`layers` の順。`{comp_id, comp_name, layer_id, layer, print}` に、print が違えば `comp: {frameRate, frameDuration, duration}`, `source: {id, name, kind, frameRate, duration, loop, file}`, `values`（コンプの各フレームでの素材の秒）, `keys`（タイムリマップのキーの時刻、コンプの秒。D-58。式が有効なら `null`、D-61。0.1.22 までのパネルの答えにはない）、同じなら `unchanged: true`、読めなければ `error, code, message`）。`list` のとき `comp`（AE で開いているコンプ。なければ null）, `candidates`（タイムリマップのあるレイヤー）, `others`（ほかのレイヤーの数）。`focus` はコンプの画面を前に出してから読む |
 | `remaps.result` | サーバー → 要求元 | `remaps.export.result` の内容 + `source`, `target` |
 | `settings.request` | クライアント（Maya / AE）→ サーバー | `direction`（maya2ae / ae2maya）, `items`（省略時は全部: `fps`, `playback_range`, `animation_range`, `pixel_aspect`）, `options: {origin}`。D-21 |
 | `settings.export.request` / `settings.export.result` | サーバー ⇔ アプリ | `{}` / `{settings}`（Maya: `scene_settings.read()`、AE: `SBCep.sceneSettings()`） |

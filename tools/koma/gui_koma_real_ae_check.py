@@ -15,7 +15,7 @@ import time
 KOMA_OTHER_STEPS = True
 exec(open(os.path.join(os.environ["SF_REPO"], "tools", "koma", "gui_koma_check.py"), encoding="utf-8").read())
 
-LIMIT_MS = 100 * 1000
+LIMIT_MS = 120 * 1000
 SHOT = "VERIFY_KOMA_shot"
 LAYER = ("(function () { var i; for (i = 1; i <= app.project.numItems; i++) { if (app.project.item(i).name === '%s') "
          "{ return app.project.item(i); } } }())" % SHOT) + ".layer('%s')"
@@ -51,11 +51,11 @@ def shows(index, numbers):
     return all(koma.shown_frame(ids()[index], 1 + i) == 1 + n for i, n in enumerate(numbers))
 
 
-def marked_as(numbers):
+def marked_as(numbers, index=1):
     """The Time Slider shows charaB's keys (D-58): one at every frame from which another picture is used."""
     marks = [(i + 1, n + 1) for i, n in enumerate(numbers) if i == 0 or n != numbers[i - 1]]
     return koma_markers._shown(koma_markers.our_bookmarks()) == [
-        (float(f), u"%s キー %d/%d  使い %dF" % (rows()[1][0], i, len(marks), used)) for i, (f, used) in enumerate(marks, 1)]
+        (float(f), u"%s キー %d/%d  使い %dF" % (rows()[index][0], i, len(marks), used)) for i, (f, used) in enumerate(marks, 1)]
 
 
 def compare_with(label, numbers_by_name):
@@ -66,6 +66,22 @@ def compare_with(label, numbers_by_name):
         check("%s: %s" % (label, name), worst[0] < 1e-6, "max %.2g at %s, %d frames" % (worst + (len(FRAMES),)))
 
 
+def load_view_plugin():
+    """Maya asks before it loads a plug-in from a folder it does not know, and the settings folder of this check is
+    new: answer for our own plug-in, as the user did once. (Unanswered, the marker request waits behind it.)"""
+    from syncbridge_maya import comp_guide
+
+    def answer():
+        box = QtWidgets.QApplication.activeModalWidget()
+        if box and any(comp_guide.PLUGIN_FILE in label.text() for label in box.findChildren(QtWidgets.QLabel)):
+            [b for b in box.findChildren(QtWidgets.QPushButton) if b.text() == "Allow"][0].click()
+    timer = QtCore.QTimer()
+    timer.timeout.connect(answer)
+    timer.start(200)
+    comp_guide.ensure_plugin()
+    timer.stop()
+
+
 # -- steps ----------------------------------------------------------------------------------------------------
 def build_real():
     global scene, koma, koma_markers, koma_view, service, ui, AE
@@ -73,6 +89,7 @@ def build_real():
     from ae_panel import Panel
     from syncbridge_maya import koma, koma_markers, koma_view, service, ui
     cmds.undoInfo(state=True, infinity=True)
+    load_view_plugin()
     scene.build(OUT)
     STATE["reference"] = scene.poses(FRAMES)
     STATE["rigs"] = scene.rig_state()
@@ -189,6 +206,70 @@ def ae_expression_undone():
     check("the expression undone", shows(2, scene.TIMINGS["charaC"]), "%.1f s" % STATE["took"])
 
 
+def link():
+    """charaC's Time Remap linked to charaB's (the pick whip): its own keys stay where they are (D-61)."""
+    STATE["own"] = AE.host("%s.property('ADBE Time Remapping').numKeys" % (LAYER % "charaC_cel"))
+    cmds.select("charaC_rig")
+    edit_ae("koma check", "%s.property('ADBE Time Remapping').expression = 'thisComp.layer(\\'charaB_cel\\').timeRemap'"
+            % (LAYER % "charaC_cel"))
+
+
+def link_arrived():
+    if until(lambda: shows(2, scene.TIMINGS["charaB"])):
+        return "again"
+    check("linked to another layer: its timing", shows(2, scene.TIMINGS["charaB"]), "%.1f s" % STATE["took"])
+    compare_with("linked", {"charaC": scene.TIMINGS["charaB"]})
+
+
+def link_marked():
+    check("the markers are where the pictures change, not at the layer's own %s keys" % STATE["own"],
+          marked_as(scene.TIMINGS["charaB"], 2), len(koma_markers.our_bookmarks()))
+    grab("real_1b_linked")
+    AE.host("(function () { var c = %s.containingComp, i; for (i = 1; i <= c.numLayers; i++) { c.layer(i).selected = "
+            "c.layer(i).name === 'charaC_cel'; } }())" % (LAYER % "charaC_cel"))
+
+
+def press_markers():
+    button = u"Array.from(document.querySelectorAll('button')).find(b => b.textContent.trim() === 'リマップのキー位置')"
+    if until(lambda: AE.js(button + ".disabled") is False):          # the panel sees the selection a moment later
+        return "again"
+    AE.js(button + ".click(); 1")
+    STATE["edited"] = time.time()
+
+
+def sent_markers():
+    from syncbridge_maya import key_markers
+    if until(lambda: bool(key_markers.stored())):
+        return "again"
+    numbers = scene.TIMINGS["charaB"]
+    got = [(round(m["frame"], 4), round(m["source_frame"], 4)) for m in (key_markers.stored() or {}).get("markers") or []]
+    check("the button in After Effects: the same frames on the Time Slider", got == [
+        (i + 1, n) for i, n in enumerate(numbers) if i == 0 or n != numbers[i - 1]], "%.1f s %s" % (STATE["took"], got[:4]))
+    key_markers.clear()
+    AE.host("(function () { var c = %s.containingComp, i; for (i = 1; i <= c.numLayers; i++) { c.layer(i).selected = false; } }())"
+            % (LAYER % "charaC_cel"))
+
+
+def link_parent():
+    STATE["b"] = [0 if i < 6 else n for i, n in enumerate(scene.TIMINGS["charaB"])]
+    ae_key()
+
+
+def link_parent_arrived():
+    if until(lambda: shows(2, STATE["b"])):
+        return "again"
+    check("a key removed on the other layer: poses and markers follow", shows(2, STATE["b"]) and shows(1, STATE["b"])
+          and marked_as(STATE["b"], 2), "%.1f s" % STATE["took"])
+
+
+def link_undone():
+    if until(lambda: shows(2, scene.TIMINGS["charaC"])):
+        return "again"
+    check("the link undone: its own keys again", shows(2, scene.TIMINGS["charaC"]) and marked_as(scene.TIMINGS["charaC"], 2),
+          "%.1f s" % STATE["took"])
+    cmds.select("charaB:body_ctrl")
+
+
 def other_comp():
     AE.host("(function () { var i; for (i = 1; i <= app.project.numItems; i++) { if (app.project.item(i).name === "
             "'VERIFY_KOMA_precomp') { app.project.item(i).openInViewer(); } } }())")
@@ -284,6 +365,7 @@ def disconnected():
 
 STEPS = [build_real, open_panel, connect, connected, wait, add_rows, links_found, add_prop, wait, first_reading, wait, marked_first, quiet, quiet_still,
          wait, ae_key, ae_key_arrived, ae_undo, ae_undone, ae_expression, ae_expression_arrived, ae_undo, ae_expression_undone,
+         link, link_arrived, link_marked, press_markers, sent_markers, link_parent, link_parent_arrived, ae_undo, ae_undo, link_undone, wait,
          other_comp, other_comp_listed, back_and_rename, renamed, ae_undo, name_back, remap_off, ae_undo, remap_on,
          not_following, by_button, closing, wait, disconnected]
 maya.utils.executeDeferred(start)

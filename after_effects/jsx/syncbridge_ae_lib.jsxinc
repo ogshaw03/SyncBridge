@@ -285,6 +285,17 @@ SB.sample = function (prop, t0, t1, frameDuration, oversample) {
     return { times: times, values: values };
 };
 
+// The value at every frame of the comp, expressions applied. Just after the frame's own time: there it is the one
+// of a hold key on that frame (H-AE-38; one ulp before it, the key before).
+SB.AFTER_FRAME = 1e-6;                  // seconds
+SB.frameValues = function (comp, prop) {
+    var out = [], count = Math.round(comp.duration * comp.frameRate), i;
+    for (i = 0; i < count; i++) {
+        out.push(prop.valueAtTime(i * comp.frameDuration + SB.AFTER_FRAME, false));
+    }
+    return out;
+};
+
 SB.keyRange = function (keys, layer) {
     if (keys.length) { return [keys[0].time, keys[keys.length - 1].time]; }
     return [layer.inPoint, layer.outPoint];
@@ -356,8 +367,10 @@ SB.applyToLayer = function (comp, layer, data, origin) {
 // allowDisabled: a layer that can use Time Remap but has it off is exported with
 // keys [] and samples null. The server only needs the comp / layer settings of a
 // Maya -> AE target, and applying enables Time Remap (V-P1C, 2026-10-16).
+// frame_values: only with an expression (e.g. linked to another layer), which moves the pictures away from the
+// layer's own keys (H-AE-42); the key positions in Maya come from it then (D-61).
 SB.buildExport = function (comp, layer, oversample, allowDisabled) {
-    var prop, keys, range, samples = null;
+    var prop, keys, range, data;
     if (!layer.timeRemapEnabled) {
         if (allowDisabled && layer.canSetTimeRemapEnabled) {
             return SB.makeEnvelope('ae.timeremap.export', {
@@ -379,8 +392,8 @@ SB.buildExport = function (comp, layer, oversample, allowDisabled) {
     prop = SB.timeRemapProp(layer);
     keys = SB.readKeys(prop);
     range = SB.keyRange(keys, layer);
-    samples = SB.sample(prop, range[0], range[1], comp.frameDuration, oversample || 4);
-    return SB.makeEnvelope('ae.timeremap.export', {
-        comp: SB.compInfo(comp), layer: SB.layerInfo(layer), keys: keys, samples: samples
-    });
+    data = { comp: SB.compInfo(comp), layer: SB.layerInfo(layer), keys: keys,
+             samples: SB.sample(prop, range[0], range[1], comp.frameDuration, oversample || 4) };
+    if (prop.expressionEnabled) { data.frame_values = SB.frameValues(comp, prop); }
+    return SB.makeEnvelope('ae.timeremap.export', data);
 };

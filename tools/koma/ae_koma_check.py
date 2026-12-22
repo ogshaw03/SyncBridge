@@ -24,11 +24,11 @@ from syncbridge.pixelcheck import png            # noqa: E402
 from syncbridge.pixelcheck.png import Image      # noqa: E402
 
 COUNT, WIDTH, HEIGHT = 48, 32, 18
-# comps with a hold key per picture; the others have two keys, on the first and the last frame, or (with an expression)
-# AE's own two, on the first frame and at the end, where there is no frame any more
+# comps with a hold key per picture; the others have two keys, on the first and the last frame. With an expression the
+# layer's own keys are not told: the markers are where the picture changes (D-61)
 HELD = ("hold24", "hold23976", "hold2997", "hold30", "moved_layer", "keys_between_frames", "key_just_after", "number1001",
         "precomp")
-ONE_KEY = ("expression", "posterize")
+EXPRESSION = ("expression", "posterize")
 
 
 def color(number: int):
@@ -121,13 +121,15 @@ def compare(folder: str) -> int:
         # the keys (D-58): each at the frame where the picture AE rendered changes
         rate = FrameRate.from_ae(comp["remap"]["comp"]["frameRate"], comp["remap"]["comp"]["frameDuration"])
         name = comp["name"].replace("VERIFY_KOMA_", "")
-        marks = [f for f, _s in koma.key_frames(remap, rate, 1, [(i + 1, i + 1) for i in range(comp["frames"])])]
+        marks = [f for f, _s in koma.key_frames(remap, rate, 1, koma.frame_map(remap, rate, 1, 1))]
         changes = [i + 1 for i in range(1, comp["frames"]) if seen[i] != seen[i - 1]]
         if name in HELD:
             fits = [f for f in marks if f > 1] == changes and (marks[0] == 1 or name == "moved_layer")
+        elif name in EXPRESSION:
+            fits = comp["remap"]["keys"] is None and len(changes) > 2 and marks == [1] + changes
         else:
-            fits = marks == ([1] if name in ONE_KEY else [1, comp["frames"]])
-        check("keys of " + name, fits, "%d keys, on %s" % (len(comp["remap"]["keys"]), marks[:6]))
+            fits = marks == [1, comp["frames"]]
+        check("keys of " + name, fits, "%s keys, on %s" % (len(comp["remap"]["keys"] or []) or "no", marks[:6]))
     shot = result.get("shot") or {}
     check("layers with a Time Remap of the open comp", [c["layer"] for c in shot.get("candidates") or []]
           == ["charaA_cel", "charaB_cel", "charaC_cel"] and shot.get("others") == 1, "%s ms" % shot.get("ms"))

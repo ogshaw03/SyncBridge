@@ -491,6 +491,28 @@ koma.ask()
 koma.ask()
 check("asked for the keys once", "keys" in koma.stored()["remaps"][("id", 12, 101)] and [
     [q["print"] is None for q in query["layers"]] for query in ae.queries] == [[True] * 3, [False] * 3], len(ae.queries))
+# linked to another layer in AE (D-61): the layer's own keys (1, 8, 15) are not where the pictures change
+ae.linked, ae.own_keys = {101: [0, 7, 14]}, True
+koma.ask(manual=True)
+check("an AE panel of 0.1.24: at the layer's own keys", [f for f, _n in marks_now("charaA:arm_ctrl")] == [1.0, 8.0, 15.0])
+ae.own_keys, ae.queries = False, []
+koma._on_scene()
+koma.ask()
+check("a new panel: where the picture changes, without a word from the user", marks_now("charaA:arm_ctrl") == named("charaA", ROW_A),
+      marks_now("charaA:arm_ctrl")[:3])
+compare("linked in AE", reference, scene.poses(FRAMES), names=("charaA",))
+ae.queries = []
+koma._on_scene()
+koma.ask()
+check("the next time the scene is opened: not read again", [q["print"] is None for q in ae.queries[0]["layers"]] == [False] * 3)
+ae.layers[0]["numbers"] = scene._hold([0, 0, 0, 0, 0, 5])
+koma.ask()
+check("the other layer changed in AE: they follow", [f for f, _n in marks_now("charaA:arm_ctrl")] == [
+    float(6 * i + k) for i in range(8) for k in (1, 6)])
+ae.layers[0]["numbers"], ae.linked = list(scene.TIMINGS["charaA"]), {}
+koma.ask()
+check("the link taken off: the keys", marks_now("charaA:arm_ctrl") == named("charaA", ROW_A)
+      and koma.stored()["remaps"][("id", 12, 101)]["keys"])
 cmds.file(new=True, force=True)
 koma._on_scene()
 check("a new scene: none", koma_markers.our_bookmarks() == [])

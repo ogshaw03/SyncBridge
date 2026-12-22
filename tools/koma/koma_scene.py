@@ -45,6 +45,8 @@ class FakeAE:
         self.layers.append(self.layer(110, "BG", list(range(COUNT)), None, kind="still"))
         self.queries = []
         self.old_panel = False                    # True: a panel of 0.1.22, which does not tell the keys
+        self.linked = {}                          # {layer id: comp frames of its own keys}: an expression makes its timing
+        self.own_keys = False                     # True: a panel of 0.1.23 / 0.1.24, which tells those keys all the same
 
     @staticmethod
     def layer(layer_id, name, numbers, file_name, kind="sequence", fps=FPS):
@@ -53,10 +55,13 @@ class FakeAE:
     def keys_of(self, layer):
         """Comp seconds of the Time Remap's keys: a hold key per picture, and AE's own one at the end."""
         rate, numbers = self.comp["frameRate"], layer["numbers"]
+        if layer["id"] in self.linked:
+            return [i / rate for i in self.linked[layer["id"]]] if self.own_keys else None
         return [i / rate for i, n in enumerate(numbers) if i == 0 or n != numbers[i - 1]] + [self.comp["duration"]]
 
     def print_of(self, layer):
-        return "%s|%s|%s" % (layer["id"], layer["fps"], layer["numbers"])
+        text = "%s|%s|%s" % (layer["id"], layer["fps"], layer["numbers"])
+        return text + "|shown" if layer["id"] in self.linked and not self.own_keys else text
 
     def answer(self, query):
         self.queries.append(query)

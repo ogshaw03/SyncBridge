@@ -1,4 +1,4 @@
-"""SyncBridge panel for Maya: state on top, then tabs (time warp / sync and settings / layers / other).
+"""SyncBridge panel for Maya: state on top, then tabs (time warp / sync and settings / layers / characters / other).
 
     import syncbridge_maya.ui as sbui
     sbui.show()
@@ -105,7 +105,7 @@ def _dot(label: QtWidgets.QLabel, text: str, on: bool) -> None:
 
 
 class SyncBridgePanel(QtWidgets.QDialog):
-    """Connection and state on top, the Origin frame, then four tabs (UI/UX proposal, 2026-10-27)."""
+    """Connection and state on top, the Origin frame, then the tabs (UI/UX proposal, 2026-10-27)."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -114,7 +114,7 @@ class SyncBridgePanel(QtWidgets.QDialog):
         self.setWindowFlags(self.windowFlags() | QtCore.Qt.Tool)
         if os.path.isfile(LOGO_FILE):
             self.setWindowIcon(QtGui.QIcon(LOGO_FILE))
-        self.setMinimumWidth(360)
+        self.setMinimumWidth(380)            # what the contents need in Maya: five tab names, the rows of the last tab
         self.busy = False
         self._had_ae = False
 
@@ -245,7 +245,7 @@ class SyncBridgePanel(QtWidgets.QDialog):
         self.markers_label = QtWidgets.QLabel()
         self.markers_label.setWordWrap(True)
         self.clear_markers_btn = QtWidgets.QPushButton(u"マーカーを消す")
-        self.clear_markers_btn.setToolTip(u"AE から送ったキーのマーカー（ブックマークとビューの表示）を、このシーンから消します")
+        self.clear_markers_btn.setToolTip(u"AE から送ったリマップのキー位置（ブックマークとビューの表示）を、このシーンから消します")
         self.clear_markers_btn.clicked.connect(self.clear_markers)
         # D-55: markers made in Maya alone, from the keys of SB_MARKERS
         self.maya_markers_label = QtWidgets.QLabel()
@@ -264,6 +264,10 @@ class SyncBridgePanel(QtWidgets.QDialog):
         self.cleanup_btn.setToolTip(u"SyncBridge がこのシーンに作ったノード（専用カメラ・レイヤーマップ・マーカーなど）を消します"
                                     u"（確認してから。Scene Time Warp は残します）")
         self.cleanup_btn.clicked.connect(self.cleanup_scene)
+
+        # -- the characters' timing (D-57)
+        from .koma_tab import KomaTab
+        self.koma = KomaTab(self.write)
 
         self.log = QtWidgets.QPlainTextEdit()
         self.log.setReadOnly(True)
@@ -291,6 +295,8 @@ class SyncBridgePanel(QtWidgets.QDialog):
             checks.addWidget(self.setting_checks[item], index // 2, index % 2)
         # Maya's own tab look: a QTabBar::tab style sheet drew black borders in Maya (the user, 2026-10-27)
         self.tabs = QtWidgets.QTabWidget()
+        self.tabs.setUsesScrollButtons(False)            # five tabs: with a larger font the names are cut, none is hidden
+        self.tabs.setElideMode(QtCore.Qt.TextElideMode.ElideRight)
         self.tabs.addTab(_tab(
             _note(u"Maya の Scene Time Warp ⇔ AE で選んでいるレイヤーのタイムリマップ"),
             _group(u"転送", _row(self.to_ae, self.from_ae)),
@@ -306,6 +312,11 @@ class SyncBridgePanel(QtWidgets.QDialog):
                    _note(u"つなぐのはレイヤーマップで。AE のパネルの「レイヤーの初期位置を Maya へ」で基準を記録します")),
             _group(u"AE の動きを Maya へ", self.live_check, self.motion_btn,
                    _note(u"つないだレイヤーの動きを、各 Maya レイヤーの専用カメラのキーにします"))), u"レイヤー")
+        page = QtWidgets.QWidget()
+        inner = QtWidgets.QVBoxLayout(page)
+        inner.addWidget(self.koma)
+        self.tabs.addTab(page, u"キャラのコマ割り")
+        self.tabs.setTabToolTip(self.tabs.count() - 1, u"キャラクターごとに、AE のタイムリマップで使っているフレームのポーズを出します")
         self.tabs.addTab(_tab(
             _group(u"解像度の枠",
                    _row(QtWidgets.QLabel(u"幅"), self.guide_width, QtWidgets.QLabel(u"高さ"), self.guide_height,
@@ -316,7 +327,7 @@ class SyncBridgePanel(QtWidgets.QDialog):
                    _row(self.add_marker_btn, self.remove_marker_btn, self.select_markers_btn, None),
                    _note(u"SB_MARKERS のキーが、タイムスライダーの水色のマーカーになり、そのフレームではビューの左上にも出ます。"
                          u"AE がなくても使えます")),
-            _group(u"AE のキーのマーカー", _row(self.markers_label, self.clear_markers_btn)),
+            _group(u"リマップのキー位置", _row(self.markers_label, self.clear_markers_btn)),
             _group(u"納品", _row(self.cleanup_btn, None),
                    _note(u"SyncBridge のノードを消して、ツールなしで開けるシーンにします"))), u"その他")
         if cmds.optionVar(exists=TAB_VAR):
@@ -371,6 +382,10 @@ class SyncBridgePanel(QtWidgets.QDialog):
             maya_markers.watch()
         except Exception as exc:
             self.write(u"Maya のマーカーを追えませんでした: %s" % exc)
+        try:
+            self.koma.start()
+        except Exception as exc:
+            self.write(u"キャラのコマ割りを始められませんでした: %s" % exc)
 
     def open_about(self):
         from . import about
@@ -626,7 +641,7 @@ class SyncBridgePanel(QtWidgets.QDialog):
         """Show the markers stored in this scene (also in the view, where the plug-in draws them)."""
         data = key_markers.stored()
         if not data:
-            self.markers_label.setText(u"このシーンにはマーカーがありません。AE のパネルの「キーのマーカー」で送れます。")
+            self.markers_label.setText(u"このシーンにはありません。AE のパネルの「リマップのキー位置」で送れます。")
             self.clear_markers_btn.setEnabled(False)
             return
         frames = [m["frame"] for m in data.get("markers") or []]
@@ -687,7 +702,7 @@ class SyncBridgePanel(QtWidgets.QDialog):
         except Exception as exc:
             self.write(u"マーカーを消せませんでした: %s" % exc)
             return
-        self.write(u"キーのマーカー %d 個を消しました（Ctrl+Z で戻せます）。" % count)
+        self.write(u"リマップのキー位置 %d 個を消しました（Ctrl+Z で戻せます）。" % count)
         self.show_stored_markers()
 
     def cleanup_scene(self):
@@ -766,12 +781,12 @@ class SyncBridgePanel(QtWidgets.QDialog):
             self.write(payload["text"])
         elif event == "markers":
             if payload.get("status") == "applied":
-                self.write(u"AE「%s / %s」のキーのマーカー %d 個を受け取りました（フレーム %s〜%s）。"
+                self.write(u"AE「%s / %s」のリマップのキー位置を %d 個受け取りました（フレーム %s〜%s）。"
                            u"タイムスライダーのブックマークとビューに表示し、シーンに保存されます。取り消しは Ctrl+Z を 1 回。"
                            % (payload.get("comp", ""), payload.get("layer", ""), payload["count"],
                               payload["first"], payload["last"]))
             else:
-                self.write(u"キーのマーカーを受け取れませんでした: %s" % payload.get("message"))
+                self.write(u"リマップのキー位置を受け取れませんでした: %s" % payload.get("message"))
             self.show_stored_markers()
         elif event == "guide":
             if payload.get("status") == "applied":
@@ -866,12 +881,14 @@ class SyncBridgePanel(QtWidgets.QDialog):
         live_on = connected and bool(live["enabled"])
         show_live(self.live_check, live["enabled"], connected, len(live.get("layers") or []))
         _dot(self.live_state, u"リアルタイム同期: %s" % (u"オン" if live_on else u"オフ"), live_on)
+        self.koma.refresh()
 
     def write(self, text: str):
         self.log.appendPlainText(str(text))
 
     def closeEvent(self, event):
         self._update_timer.stop()
+        self.koma.stop()                                  # koma.watch() goes on: the keys follow without the panel
         service.remove_listener(self.on_event)
         if self.show_maya_markers in maya_markers.listeners:
             maya_markers.listeners.remove(self.show_maya_markers)

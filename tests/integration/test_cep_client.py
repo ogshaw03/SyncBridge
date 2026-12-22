@@ -160,7 +160,7 @@ class CepClientTest(ServerFixture):
         self.assertEqual(self.guides, [])
 
     def test_panel_sends_key_markers(self):
-        # D-18: "キーのマーカー" -> the selected layer's export + the origin frame.
+        # D-18: "リマップのキー位置" -> the selected layer's export + the origin frame.
         p, events = self.driver("markers")
         self.assertEqual(p.wait(30), 0, events)
         reply = [e for e in events if e["event"] == "result"][0]["reply"]
@@ -228,6 +228,21 @@ class CepClientTest(ServerFixture):
         self.assertEqual(results[0]["kind"], "motion.result", results[0])
         self.assertEqual([s["position"][0] for s in results[0]["data"]["samples"]], [960, 1010])
         self.assertEqual(results[0]["data"]["layer"]["id"], 345)
+
+    def test_panel_answers_the_time_remaps(self):
+        # D-57: Maya reads the linked layers; one that is gone is told in Japanese on its own row
+        p, events = self.driver("serve")
+        self.assertTrue(self.wait(lambda: any(x["app"] == "ae" for x in self.maya.peers)))
+        results = []
+        self.maya.request("remaps.request", {"list": True, "layers": [
+            {"comp_id": 12, "comp": "Comp 1", "layer_id": 346, "layer": u"キャラA"},
+            {"comp_id": 12, "comp": "Comp 1", "layer_id": 9, "layer": "gone"}]}, results.append)
+        self.assertTrue(self.wait(lambda: results))
+        self.assertEqual(results[0]["kind"], "remaps.result", results[0])
+        good, gone = results[0]["data"]["remaps"]
+        self.assertEqual((good["layer"], good["values"]), (u"キャラA", [0, 0]))
+        self.assertEqual(gone["message"], u"コンポ「Comp 1」にレイヤー「gone」がありません。")
+        self.assertEqual(results[0]["data"]["candidates"][0]["layer"], u"キャラA")
 
     def test_one_origin_frame(self):
         # D-38: Maya's scene value reaches the panel's field, the panel's change reaches Maya

@@ -8,6 +8,8 @@ Removed:
     display only, never saved and not in the undo history (as when the panel clears them)
   * the key markers (syncBridgeKeyMarkers and our Time Slider Bookmarks)
   * the layer map (syncBridgeLayerMappings) and the Origin frame (syncBridgeTiming)
+  * the characters' timing (syncBridgeCharacters and its time curves, D-57): the poses follow their own keys
+    again, which were never changed
 The dedicated cameras (D-29) hold the 2D motion SyncBridge keyed, so the user chooses each time:
   keep   -> plain cameras: the syncBridgeLayer attribute goes and the transform is unlocked; the keys and
             the connections from the original camera stay, so renders through them do not change
@@ -25,7 +27,7 @@ from typing import List, Optional
 
 from maya import cmds
 
-from . import comp_guide, key_markers, layer_camera, layer_mapping, maya_markers, timing, viewer_camera
+from . import comp_guide, key_markers, koma, layer_camera, layer_mapping, maya_markers, timing, viewer_camera
 
 PREFIXES = ("syncBridge", "SB_")
 
@@ -65,10 +67,12 @@ def inventory() -> dict:
         "bookmarks": len(key_markers.our_bookmarks()),
         "maya_markers": maya_markers.frames() if maya_markers.exists() else None,   # D-55: None without the node
         "origin": timing.origin() if timing.is_set() else None,
+        "characters": len(koma.stored()["characters"]) if koma.scene_nodes() else None,       # D-57
         "display": len(_display_nodes()),
     }
     out["any"] = bool(out["cameras"] or _data_nodes() or out["bookmarks"] or out["display"]
-                      or out["maya_markers"] is not None or maya_markers.our_bookmarks())
+                      or out["maya_markers"] is not None or maya_markers.our_bookmarks()
+                      or out["characters"] is not None)
     return out
 
 
@@ -80,7 +84,7 @@ def _backup(found: dict) -> str:
         json.dump({"syncbridge": "delivery cleanup backup", "scene": cmds.file(q=True, sn=True),
                    "layer_map": layer_mapping.store() if found["layer_map"] else None,
                    "key_markers": key_markers.stored(), "maya_markers": found["maya_markers"],
-                   "origin_frame": found["origin"],
+                   "origin_frame": found["origin"], "characters": koma.records(),
                    "cameras": found["cameras"]}, f, indent=2, ensure_ascii=False)
     return path
 
@@ -145,7 +149,8 @@ def run(keep_cameras: bool = True, backup: bool = True, live_stopped: bool = Fal
                 _plain_camera(camera)
         elif cameras:
             cmds.delete(cameras)
-        nodes = key_markers.our_bookmarks() + maya_markers.our_bookmarks() + _data_nodes()
+        koma.release()
+        nodes = key_markers.our_bookmarks() + maya_markers.our_bookmarks() + _data_nodes() + koma.scene_nodes()
         if maya_markers.exists():
             nodes.append(maya_markers.NODE)
         if nodes:
@@ -154,7 +159,7 @@ def run(keep_cameras: bool = True, backup: bool = True, live_stopped: bool = Fal
         cmds.undoInfo(closeChunk=True)
     return {"cameras": [c["name"] for c in found["cameras"]], "cameras_kept": bool(keep_cameras),
             "layer_map": found["layer_map"], "markers": found["bookmarks"], "origin": found["origin"],
-            "maya_markers": found["maya_markers"],
+            "maya_markers": found["maya_markers"], "characters": found["characters"],
             "display": found["display"], "live_stopped": live_stopped, "backup": path,
             "leftovers": [n.split("|")[-1] for n in leftovers(cameras if keep_cameras else None)]}
 
@@ -165,9 +170,11 @@ def summary_lines(found: dict) -> List[str]:
     if found["layer_map"]:
         lines.append(u"レイヤーマップ（Maya レイヤー %d、接続 %d）" % (found["layers"], found["links"]))
     if found["bookmarks"] or found["markers"]:
-        lines.append(u"AE のキーのマーカー（ブックマーク %d）" % found["bookmarks"])
+        lines.append(u"リマップのキー位置（ブックマーク %d）" % found["bookmarks"])
     if found.get("maya_markers") is not None:
         lines.append(u"Maya のマーカー（SB_MARKERS、キー %d）" % len(found["maya_markers"]))
+    if found.get("characters") is not None:
+        lines.append(u"キャラのコマ割り（%d 体。ポーズは割る前の、元のキーの動きに戻ります）" % found["characters"])
     if found["origin"] is not None:
         lines.append(u"Origin frame の記録（%g）" % found["origin"])
     if found["display"]:
@@ -183,9 +190,11 @@ def result_text(result: dict) -> str:
     if result["layer_map"]:
         parts.append(u"レイヤーマップを消しました")
     if result["markers"]:
-        parts.append(u"キーのマーカー %d 個を消しました" % result["markers"])
+        parts.append(u"リマップのキー位置 %d 個を消しました" % result["markers"])
     if result.get("maya_markers") is not None:
         parts.append(u"Maya のマーカー（SB_MARKERS）を消しました")
+    if result.get("characters") is not None:
+        parts.append(u"キャラのコマ割りを外しました（ポーズは元のキーの動きです）")
     if result["origin"] is not None:
         parts.append(u"Origin frame の記録を消しました")
     if result["display"]:

@@ -98,6 +98,28 @@ class LayersFlowTest(ServerFixture):
         self.assertEqual(q.get(timeout=10)["kind"], "layers.result")
         self.assertEqual(asked, [{"main_comp_id": 12, "main_comp": "c010"}, {}])
 
+    def test_time_remaps_for_the_characters(self):
+        # D-57: only what is asked reaches AE; read every few seconds, so neither history nor log
+        asked = []
+        remap = {"comp_id": 12, "comp_name": "c010", "layer_id": 346, "layer": "CHAR_A", "print": "p", "values": [0.0]}
+        self.connect("ae", {"remaps.export.request": lambda msg: (asked.append(msg["data"]), {
+            "remaps": [remap], "comp": {"id": 12, "name": "c010"}, "candidates": [], "others": 1})[1]})
+        maya = self.connect("maya")
+        q = queue.Queue()
+        link = {"comp_id": 12, "comp": "c010", "layer_id": 346, "layer": "CHAR_A", "print": None}
+        with self.assertLogs("syncbridge.server", "INFO") as logs:
+            maya.request("remaps.request", {"list": True, "layers": [dict(link, junk=1)]}, q.put)
+            reply = q.get(timeout=10)
+            maya.request("layers.request", {}, q.put)          # this one is logged (and refused: no handler)
+            q.get(timeout=10)
+        self.assertEqual(reply["kind"], "remaps.result", reply)
+        self.assertEqual((reply["data"]["remaps"], reply["data"]["others"]), ([remap], 1))
+        self.assertEqual(asked, [{"list": True, "prints": False, "focus": False, "layers": [link]}])
+        self.assertEqual(self.app.state.hub.history.recent(5), [])
+        self.assertFalse([t for t in logs.output if "remaps" in t], logs.output)
+        maya.request("remaps.request", {"layers": "all"}, q.put)
+        self.assertEqual(q.get(timeout=10)["data"]["code"], protocol.E_BAD_MESSAGE)
+
     def test_without_ae(self):
         maya = self.connect("maya")
         q = queue.Queue()

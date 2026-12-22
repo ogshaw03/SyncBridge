@@ -62,6 +62,10 @@ KINDS = (
     "motion.result",
     "motion.export.request",
     "motion.export.result",
+    "remaps.request",
+    "remaps.result",
+    "remaps.export.request",
+    "remaps.export.result",
     # time slider sync (D-22)
     "time.sync",
     "time.sync.state",

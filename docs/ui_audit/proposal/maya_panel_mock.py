@@ -173,7 +173,7 @@ def build(tab_index):
                       row(QtWidgets.QLabel(u"幅"), wsp, QtWidgets.QLabel(u"高さ"), hsp, preset),
                       row(None, button(u"枠を表示"), button(u"枠を消す")),
                       note(u"AE のパネルの「解像度の枠を Maya へ」でも出せます")))
-    v.addWidget(group(u"AE のキーのマーカー",
+    v.addWidget(group(u"リマップのキー位置",
                       row(QtWidgets.QLabel(u"マーカー 6 個（BG_pre）"), None, button(u"マーカーを消す"))))
     v.addStretch(1)
     tabs.addTab(t4, u"その他")

@@ -486,7 +486,7 @@ class GuideShapeUI(omui.MPxSurfaceShapeUI):
 
 DISPLAY_FILTERS = (
     ("syncBridgeCompGuideFilter", u"SyncBridge 解像度の枠", DRAW_CLASSIFICATION),
-    ("syncBridgeKeyMarkerFilter", u"SyncBridge キーのマーカー", MARKER_CLASSIFICATION),
+    ("syncBridgeKeyMarkerFilter", u"SyncBridge リマップのキー位置とマーカー", MARKER_CLASSIFICATION),
 )
 
 
@@ -614,11 +614,13 @@ def _after_save(*_args):
 
 def _after_open(*_args):
     """A scene with stored key markers shows them again while this plug-in is loaded; the markers made in
-    Maya (D-55) follow their keys again."""
+    Maya (D-55) follow their keys again, and keys of a held character go to the frame shown (D-57)."""
     try:
-        from syncbridge_maya import key_markers, maya_markers
+        from syncbridge_maya import key_markers, koma, maya_markers
         key_markers.restore_overlay()
         maya_markers.watch()
+        if koma.exists():
+            koma.watch()
     except Exception as exc:
         om.MGlobal.displayWarning("SyncBridge key markers: %s" % exc)
 

@@ -420,6 +420,14 @@ def request_ae_motion(query: dict, callback) -> str:
     return _client.request("motion.request", query, callback)
 
 
+def request_ae_remaps(query: dict, callback) -> str:
+    """The Time Remap of AE layers for the characters' timing (D-57): query = {list, prints, focus, layers};
+    callback(reply) gets remaps.result {remaps, [comp, candidates, others]} or an error."""
+    if not is_connected():
+        raise ConnectError("not connected to the SyncBridge server")
+    return _client.request("remaps.request", query, callback)
+
+
 def time_sync_origin() -> float:
     """The tool's Origin frame (Maya frame of AE comp time 0), the scene's (D-38)."""
     from . import timing

@@ -2,6 +2,12 @@
 H-UPD-1 for AE, H-AE-36, H-AE-37).
 
     py -3 tools\\ae_hot_reload_check.py [--ae "C:\\Program Files\\Adobe\\Adobe After Effects 2027\\Support Files\\AfterFX.exe"]
+                                         [--from dist\\SyncBridge-<A>\\payload --to dist\\SyncBridge-<B>\\payload]
+
+--from / --to: the signed panels of two built releases (before a release: the published version -> the new
+one), told apart by --probe-js / --probe-host, expressions that are true only in B.
+A dialog at AE's start (repair after a crash, disk cache) has to be closed while this waits for the panel
+(docs/VERIFICATION.md 6).
 
 Needs the development setup (tools/dev_env_on.ps1: PlayerDebugMode, the panel folder is a link into this
 repository) and After Effects not running. For the check the link is replaced by a real folder (as an
@@ -33,6 +39,7 @@ EXT = os.path.join(os.environ["APPDATA"], "Adobe", "CEP", "extensions", "com.syn
 PORT = 8099
 NEW_VERSION = "0.1.99"
 OUT = os.path.join(REPO, "probe_results", "ae_hot_reload")
+ZXP = os.path.join("ae", "com.syncbridge.panel.zxp")
 DEBUG_FILE = ('<?xml version="1.0" encoding="UTF-8"?>\n<ExtensionList><Extension Id="com.syncbridge.panel">'
               '<HostList><Host Name="AEFT" Port="%d"/></HostList></Extension></ExtensionList>\n' % PORT)
 
@@ -98,6 +105,24 @@ def wait_for_page(timeout):
     return False
 
 
+def payload_version(payload):
+    with open(os.path.join(payload, "version.json"), encoding="utf-8") as f:
+        return json.load(f)["version"]
+
+
+def quit_ae(js_file, ae):
+    """Close the untitled project unsaved and quit; a killed AE asks about repairs at its next start."""
+    script = ("if (!app.project.file) { app.project.close(CloseOptions.DO_NOT_SAVE_CHANGES); "
+              "app.scheduleTask('app.quit()', 300, false); }")
+    cdp(js_file, "eval", "window.__adobe_cep__.evalScript(%s, function () {}); 1" % json.dumps(script))
+    try:
+        ae.wait(60)
+    except subprocess.TimeoutExpired:
+        print("NOTE After Effects did not quit: killed")
+        ae.kill()
+        ae.wait(60)
+
+
 def make_version_b(src, dst):
     shutil.copytree(src, dst)
     manifest = os.path.join(dst, "CSXS", "manifest.xml")
@@ -118,6 +143,20 @@ def make_version_b(src, dst):
     return version
 
 
+def probe(js_file, args):
+    """{js, host} of --probe-js and --probe-host now."""
+    text = cdp(js_file, "eval", "new Promise(ok => window.__adobe_cep__.evalScript(%s, r => ok(JSON.stringify("
+               "{js: !!(%s), host: r}))))" % (json.dumps("String(!!(%s))" % args.probe_host), args.probe_js))
+    try:
+        return json.loads(text)
+    except (TypeError, ValueError):
+        return {"error": str(text)}
+
+
+def finish():
+    return 0 if all(results) else 1
+
+
 def write_record(root, version):
     with open(os.path.join(root, "install.json"), "w", encoding="utf-8-sig") as f:
         json.dump({"version": version}, f)
@@ -126,7 +165,14 @@ def write_record(root, version):
 def main(argv):
     parser = argparse.ArgumentParser()
     parser.add_argument("--ae", default=r"C:\Program Files\Adobe\Adobe After Effects 2027\Support Files\AfterFX.exe")
+    parser.add_argument("--from", dest="payload_a", help="payload folder of a built release (version A)")
+    parser.add_argument("--to", dest="payload_b", help="payload folder of a built release (version B)")
+    parser.add_argument("--probe-js", default="true", help="true in B's page only (with --to)")
+    parser.add_argument("--probe-host", default="true", help="true in B's host script only (with --to)")
     args = parser.parse_args(argv)
+    if bool(args.payload_a) != bool(args.payload_b):
+        parser.error("--from and --to go together")
+    new_version = payload_version(args.payload_b) if args.payload_b else NEW_VERSION
     if subprocess.run(["tasklist", "/FI", "IMAGENAME eq AfterFX.exe"], capture_output=True,
                       encoding="mbcs").stdout.count("AfterFX.exe"):
         print("After Effects is running: close it first.")
@@ -144,11 +190,18 @@ def main(argv):
         f.write(CDP_JS)
     try:
         version_a = os.path.join(work, "a")
-        shutil.copytree(link_target, version_a, ignore=shutil.ignore_patterns(".debug"))
+        if args.payload_a:
+            shutil.unpack_archive(os.path.join(args.payload_a, ZXP), version_a, "zip")
+        else:
+            shutil.copytree(link_target, version_a, ignore=shutil.ignore_patterns(".debug"))
         with open(os.path.join(version_a, ".debug"), "w", encoding="utf-8") as f:
             f.write(DEBUG_FILE)
-        old = make_version_b(version_a, os.path.join(work, "b"))
-        zip_b = shutil.make_archive(os.path.join(work, "b"), "zip", os.path.join(work, "b"))
+        if args.payload_b:
+            old = payload_version(args.payload_a)
+            zip_b = shutil.copy2(os.path.join(args.payload_b, ZXP), os.path.join(work, "b.zip"))
+        else:
+            old = make_version_b(version_a, os.path.join(work, "b"))
+            zip_b = shutil.make_archive(os.path.join(work, "b"), "zip", os.path.join(work, "b"))
         root = os.path.join(work, "root")
         os.makedirs(root)
         write_record(root, old)
@@ -169,7 +222,10 @@ def main(argv):
         time.sleep(5)
         state = cdp(js_file, "eval", "JSON.stringify({bar: !!document.querySelector('.update-bar') && "
                     "document.querySelector('.update-bar').style.display !== 'none', reload: typeof SBHotReload})")
-        check("version A runs, no bar", state == json.dumps({"bar": False, "reload": "object"}), str(state))
+        if args.payload_b:
+            before = probe(js_file, args)
+            check("the probes are false in version %s" % old, before == {"js": False, "host": "false"}, str(before))
+        check("version A runs, no bar", state == '{"bar":false,"reload":"object"}', str(state))
 
         # what install.ps1 does with the AE panel, while the panel is open (H-UPD-1)
         ps = ("$ErrorActionPreference = 'Stop'; $e = '%s'; Remove-Item -Recurse -Force $e; "
@@ -177,15 +233,21 @@ def main(argv):
         r = subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, timeout=120)
         check("the panel folder is replaced while AE runs (H-UPD-1)", r.returncode == 0,
               (r.stdout + r.stderr).decode("mbcs", "replace").strip()[:300])
-        write_record(root, NEW_VERSION)
+        write_record(root, new_version)
         time.sleep(6)
         text = cdp(js_file, "eval", "(document.querySelector('.update-bar') || {}).textContent || ''")
-        check("the bar shows %s" % NEW_VERSION, isinstance(text, str) and NEW_VERSION in text and u"切り替える" in text,
+        check("the bar shows %s" % new_version, isinstance(text, str) and new_version in text and u"切り替える" in text,
               str(text))
         cdp(js_file, "shot", os.path.join(OUT, "ae_bar.png"))
         cdp(js_file, "eval", "document.querySelector('.update-bar button').click(); 'clicked'")
         time.sleep(8)
         wait_for_page(30)
+        if args.payload_b:
+            after = probe(js_file, args)
+            check("the page and the host script are version %s (H-AE-36, H-AE-37)" % new_version,
+                  after == {"js": True, "host": "true"}, str(after))
+            cdp(js_file, "shot", os.path.join(OUT, "ae_after.png"))
+            return finish()
         after = cdp(js_file, "eval",
                     "new Promise(ok => window.__adobe_cep__.evalScript('typeof SB_HOTRELOAD_PROBE === \"undefined\" ? "
                     "\"none\" : SB_HOTRELOAD_PROBE', r => ok(JSON.stringify({js: window.SB_HOTRELOAD_PROBE_JS || null, "
@@ -204,8 +266,7 @@ def main(argv):
         cdp(js_file, "shot", os.path.join(OUT, "ae_after.png"))
     finally:
         if ae is not None:
-            ae.kill()
-            ae.wait(60)
+            quit_ae(js_file, ae)
             time.sleep(5)
         if os.path.isdir(EXT) and not os.path.islink(EXT) and os.path.normcase(os.path.realpath(EXT)) == os.path.normcase(EXT):
             shutil.rmtree(EXT, True)
@@ -215,8 +276,8 @@ def main(argv):
         print("%s  the development link is back  %s" % ("OK" if restored else "NG", link_target))
         results.append(restored)
         shutil.rmtree(work, True)
-    print("RESULT %s" % ("PASS" if all(results) else "FAIL"))
-    return 0 if all(results) else 1
+        print("RESULT %s" % ("PASS" if all(results) else "FAIL"))
+    return finish()
 
 
 if __name__ == "__main__":

@@ -45,10 +45,37 @@
 | 納品用のクリーンアップ（D-47） | `syncbridge_maya/cleanup.py`, `cleanup_dialog.py`, パネルの「その他」 | ✅ mayapy 2023 / 2024（`tools/maya_cleanup_check.py`）と GUI の Maya 2023 / 2024 で確認。接続中・リアルタイム同期中の実行は未確認 |
 | ビューアーのビューをレイヤーの動きで動かさない（D-48） | `core/stack_view.py`（`steady_translate`）, `syncbridge_maya/viewer_camera.py` | ✅ テスト、mayapy 2023 / 2024（`tools/maya_viewer_steady_check.py`）、GUI の Maya 2023 / 2024。利用者の作業シーンで確認（0.1.19） |
 | レイヤーの AE の解像度、ビューアーの「単独」（D-49）。単独は素材の全体を素材の解像度の枠で見せる（D-52） | `core/layer_mapping.py`（`layer_resolution`, `update_sizes`, `stack(solo)`）, `core/stack_view.py`（`source_range`, `fit_source_view`）, `layer_stack.py`, `layer_stack_view.py`, `viewer_window.py`, プラグイン r17, JSX `layersInfo` | ⚠ テスト、GUI の Maya 2023 / 2024。AE からの受け取り（新しい `comp_width`）と利用者の作業シーンは未確認。未リリース |
-
 | Origin frame を両方のタイムスライダーの位置から求める（D-50） | `core/time_sync.py`（`origin_for`）, `server/timesync.py`, `syncbridge_maya/service.py`, `ui.py`, AE パネル | ⚠ テスト、GUI の Maya 2023 / 2024（AE は代役）。AE 本体のパネルからは未確認。未リリース |
+| キャラのコマ割り（D-57） | `core/koma.py`, `syncbridge_maya/koma.py`, `koma_view.py`, `koma_tab.py`, パネルの「キャラのコマ割り」, JSX `layerRemaps`, `server/relay.py`（`RemapsFlow`） | ✅ テスト、mayapy・GUI の Maya 2023 / 2024、AE 27.0 の実測、本物の AE → ハブ → Maya の通し。利用者の作業シーンでは未確認。0.1.22 |
 
 ## テスト結果
+
+### 2026-12-22（Windows 11, mayapy と GUI の Maya 2023 / 2024、After Effects 2027）
+
+- **キャラのコマ割り（D-57、利用者の要望）を実装した。** AE のタイムリマップの「使いのフレーム」のポーズを、Maya でもキャラクターごとに出す。
+  Maya のパネルに「キャラのコマ割り」タブ（キャラクター / タイムリマップレイヤー / 使い、行を開くとオブジェクトの一覧）。
+  割られたフレームで打ったキーは使いのフレームへ入る。レイヤーは名前で自動でつなぎ、だめならプルダウンで選ぶ。
+- **名前を変えた:** 「キーのマーカー」→「リマップのキー位置」（機能はそのまま。AE のボタン、Maya の「その他」、Show メニュー、モニター、説明書）。
+- テスト **486 件 OK**（`.venv`）、標準ライブラリだけで 486 件 OK（122 件スキップ）。
+- 実機（`docs/VERIFICATION.md` の `tools/koma/`）:
+  - mayapy 2023 / 2024: `maya_koma_check.py` 118/118、`maya_koma_panel_check.py` 36/36。全フレームのポーズが使いのフレームと一致（差 0）、
+    リグのノード・属性・リファレンス編集は不変、BG とカメラも不変。`maya_cleanup_check.py` と `hot_reload_check.py`（free / shown、2024）も PASS。
+  - GUI の Maya 2023 / 2024（並列評価、キャッシュ再生オン）: `gui_koma_check.py` 33/33。再生中・オートキー・S・Ctrl+Z 1 回・保存と開き直し・パネルを閉じたあとも。
+  - AE 27.0: `ae_koma_check` 25/25。19 通りのタイムリマップの 924 フレームで、AE が描いた絵の番号と計算が一致（H-AE-38）。
+    読む前後でプロジェクトの全項目と revision が同じ（H-AE-39）。変化の確認は 6 レイヤー × 480 キー（60 秒のコンプ）で約 0.1 秒、ふつうの量なら数 ms。
+  - 本物の AE のパネル → ハブ → GUI の Maya 2023 / 2024: `gui_koma_real_ae_check.py` 32/32。AE でキーを消す・undo・エクスプレッション・レイヤーの改名・
+    タイムリマップのオフ・別のコンプを開く、が 1.4〜2.5 秒で Maya に届く。その間に Maya 側でキーを打っても AE は不変。
+- 途中で見つけて直したこと: 同じリグを 2 回リファレンスすると UUID が同じで、外したリグの代わりにもう片方を割っていた（H-MY-53）。fps を変えると 1 フレームずれた（H-MY-52）。
+  シーンを開くのが終わらないほど遅くなった（H-MY-54）。AE の変化の確認が重かったので、イーズはベジェのキーだけ読む（0.28 → 0.1 秒）。
+  AE につないだ直後（AE のパネルに焦点があるとき）も自動検知が始まるようにした。パネルの最小幅を 380 に（360 ではタブの名前が省略された）。
+- **未確認:** 利用者の作業シーンと実際のリグ（重いリグ、Time Editor、アニメーションレイヤーの使い方の違い）、AE 2024〜2026、AE のコンプが前面でないときの読み取り、
+  モーションブラー付きのレンダー（コマの間も止まるので、割られたキャラクターにはブラーが出ないはず）。
+- **0.1.22 としてリリースした**（利用者の指示、GitHub Releases、`docs/RELEASE.md`）。公開の前に、配布物そのものを一時フォルダで確かめた:
+  0.1.21 → 0.1.22 の「切り替える」（mayapy 2023 / 2024 の free / shown、AE 27.0 はパネルを開いたまま。H-UPD-1 の AE 側・H-AE-36・H-AE-37 が ✅ に）、
+  EXE の黙ってのインストール・入ったハブでの `remaps.*` の中継・アンインストール。
+- `tools/hot_reload_check.py` と `tools/ae_hot_reload_check.py` に `--from` / `--to`（ビルドした版どうし）を足した。後者は AE を強制終了せず普通に終了する
+  （強制終了すると、次の起動で「クラッシュ修復オプション」が出る）。
+- 次: 利用者に作業シーンで試してもらう。
 
 ### 2026-11-18
 
@@ -920,6 +947,8 @@
 
 ## 未解決の問題・未確認事項
 
+- キャラのコマ割り（D-57）: リグの中（リファレンス）に入っている時間のカーブとロックしたカーブは割れない（本数を出す）。アニメーションレイヤーのウェイトのカーブは割らない。
+  コンストレインの相手の小物は、利用者が一覧に足す必要がある。
 - Maya（2024）: H-MY-1〜7, 9, 11 は確認（11 は修正後のモデルで）。H-MY-5 は 24fps でのみ確認。
   H-MY-8（レンダー）、H-MY-10（自動作成）は未判定。H-MY-12 の修正（`set_infinity`）は 4 回目で確認。
   H-MY-13（区間より長いハンドル）は未解決。Maya 2023 では未実施。

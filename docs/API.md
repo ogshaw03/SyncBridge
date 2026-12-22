@@ -120,6 +120,9 @@ mapping: --mode editable|precision --tol 0.1 --origin F --maya-in-origin F --may
 | `markers.request` | クライアント（AE）→ サーバー | `export`（選択中のレイヤーの `ae.timeremap.export`）, `options`（転送と同じ。`origin` など）。D-18 |
 | `markers.apply.request` / `markers.apply.result` | サーバー ⇔ Maya | `{export, options}` / `{status, count, first, last, bookmarks, overlay, comp, layer}` |
 | `markers.result` | サーバー → 要求元 | `markers.apply.result` の内容 + `source`, `target` |
+| `remaps.request` | クライアント（Maya）→ サーバー | `{list, prints, focus, layers: [{comp_id, comp, layer_id, layer, print}]}`。D-57。「自動で追う」の間は 2 秒ごと。履歴に残さず、ログは DEBUG |
+| `remaps.export.request` / `remaps.export.result` | サーバー ⇔ AE | 同じ問い合わせ / `SBCep.layerRemaps()`（読むだけ）: `remaps`（`layers` の順。`{comp_id, comp_name, layer_id, layer, print}` に、print が違えば `comp: {frameRate, frameDuration, duration}`, `source: {id, name, kind, frameRate, duration, loop, file}`, `values`（コンプの各フレームでの素材の秒）、同じなら `unchanged: true`、読めなければ `error, code, message`）。`list` のとき `comp`（AE で開いているコンプ。なければ null）, `candidates`（タイムリマップのあるレイヤー）, `others`（ほかのレイヤーの数）。`focus` はコンプの画面を前に出してから読む |
+| `remaps.result` | サーバー → 要求元 | `remaps.export.result` の内容 + `source`, `target` |
 | `settings.request` | クライアント（Maya / AE）→ サーバー | `direction`（maya2ae / ae2maya）, `items`（省略時は全部: `fps`, `playback_range`, `animation_range`, `pixel_aspect`）, `options: {origin}`。D-21 |
 | `settings.export.request` / `settings.export.result` | サーバー ⇔ アプリ | `{}` / `{settings}`（Maya: `scene_settings.read()`、AE: `SBCep.sceneSettings()`） |
 | `settings.apply.request` / `settings.apply.result` | サーバー ⇔ 転送先 | `{plan: core.scene_sync の計画, message: 確認の文（日本語）}` / `{status, after?, backup?}` |

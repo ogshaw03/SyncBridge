@@ -191,7 +191,7 @@ def _close(widgets) -> None:
 def _take_down() -> dict:
     """Take down what this version made; returns the state for the new version's start_after_reload."""
     from syncbridge import __version__
-    from . import maya_markers, service
+    from . import koma, maya_markers, service
 
     notes: List[str] = []
     windows = _open_windows()
@@ -208,7 +208,7 @@ def _take_down() -> dict:
         "marker_overlay": False,
     }
     _close(windows)
-    for step in (service.shutdown, maya_markers.unwatch):
+    for step in (service.shutdown, maya_markers.unwatch, koma.unwatch):       # the time curves stay connected
         try:
             step()
         except Exception as exc:                 # go on: the new version is what matters now

@@ -81,7 +81,7 @@
                                         '（Pixel Mapping。相対モードの最初の 1 回は基準の記録、そのあとは位置の差をカメラに足します）' }),
         guide: el('button', { 'class': 'half', text: '解像度の枠',
                               title: 'アクティブなコンポの幅と高さを、Maya のビューに枠で表示します（レンダー解像度の中央に等倍）' }),
-        markers: el('button', { 'class': 'half', text: 'キーのマーカー',
+        markers: el('button', { 'class': 'half', text: 'リマップのキー位置',
                                 title: '選択中のレイヤーのタイムリマップのキーの位置を、Maya のタイムスライダー（ブックマーク）と' +
                                        'ビューにマーカーで表示します。Maya のシーンに保存されます（Origin frame を使います）' }),
         // scene settings (D-21) and time slider sync (D-22)
@@ -389,17 +389,17 @@
             client.sendMarkers({ origin: parseFloat(ui.origin.value) }, function (reply) {
                 busy = false;
                 if (reply.kind === 'error') {
-                    log('キーのマーカーを送れませんでした: ' + reply.data.message);
+                    log('リマップのキー位置を送れませんでした: ' + reply.data.message);
                 } else {
                     var d = reply.data;
-                    log('キーのマーカー ' + d.count + ' 個を Maya に送りました（フレーム ' + d.first + '〜' + d.last +
+                    log('リマップのキー位置を ' + d.count + ' 個、Maya に送りました（フレーム ' + d.first + '〜' + d.last +
                         '、タイムスライダーのブックマーク付き。Maya のシーンに保存されます）');
                 }
                 refresh();
             });
         } catch (e) {
             busy = false;
-            log('キーのマーカーを送れませんでした: ' + e.message);
+            log('リマップのキー位置を送れませんでした: ' + e.message);
             refresh();
         }
     }

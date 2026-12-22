@@ -42,6 +42,9 @@ tools/pixel_mapping/*.ma
 tools/pixel_mapping/*.mb
 tools/pixel_mapping/*/
 
+# The panel's debug port, for checks in After Effects (docs/VERIFICATION.md 6)
+after_effects/.debug
+
 # Claude Code local
 .claude/worktrees/
 .claude/settings.local.json

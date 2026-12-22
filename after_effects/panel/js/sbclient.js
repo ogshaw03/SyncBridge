@@ -461,6 +461,27 @@
         });
     };
 
+    // Shown on the character's row in Maya (the layer map's messages above tell to connect in the layer map).
+    var REMAP_MESSAGES = {
+        no_comp_named: function (p) { return 'コンポ「' + p.comp + '」が AE のプロジェクトにありません。'; },
+        no_layer_named: function (p) { return 'コンポ「' + p.comp + '」にレイヤー「' + p.layer + '」がありません。'; },
+        remap_off: function (p) { return 'レイヤー「' + p.layer + '」のタイムリマップがオフになっています。'; }
+    };
+
+    // The characters' timing in Maya (D-57): Maya asks for the Time Remap of the linked layers (read only)
+    SBPanelClient.prototype._remapsExport = function (request) {
+        var self = this;
+        this.host.call('layerRemaps', [JSON.stringify(request.data || {})], function (result) {
+            if (result.error) { self._hostError(request, result); return; }
+            (result.remaps || []).forEach(function (r) {        // one layer that cannot be read: told in Maya's row
+                if (r.error) {
+                    r.message = REMAP_MESSAGES[r.code] ? REMAP_MESSAGES[r.code](r.params || {}) : userMessage(r);
+                }
+            });
+            self._send(message('remaps.export.result', result, request.event_id));
+        });
+    };
+
     SBPanelClient.prototype._settingsExport = function (request) {
         var self = this;
         this.host.call('sceneSettings', [], function (result) {
@@ -523,6 +544,9 @@
             break;
         case 'motion.export.request':
             this._motionExport(msg);
+            break;
+        case 'remaps.export.request':
+            this._remapsExport(msg);
             break;
         case 'settings.apply.request':
             this._settingsApply(msg);

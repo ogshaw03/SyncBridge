@@ -66,6 +66,14 @@ const host = {
                 callback({ comp: { id: 12, name: 'Comp 1', width: 1920, height: 1080, frameRate: 24, duration: 4, time: 0 },
                            layers: [{ id: 345, index: 1, name: 'BG', kind: 'still', source: 'bg.png' },
                                     { id: 346, index: 2, name: 'CHAR_A', kind: 'sequence', source: 'char_a_[0001-0096].png' }] });
+            } else if (name === 'layerRemaps') {
+                const query = JSON.parse(args[0]);
+                callback({ comp: { id: 12, name: 'Comp 1' }, others: 1, candidates: [
+                    { comp_id: 12, comp: 'Comp 1', layer_id: 346, layer: 'キャラA', index: 1, print: null }],
+                           remaps: query.layers.map((q) => (q.layer_id === 346
+                               ? { comp_id: 12, comp_name: 'Comp 1', layer_id: 346, layer: 'キャラA', print: 'p1', values: [0, 0] }
+                               : { error: 'Layer "gone" is not in comp "Comp 1".', user: true, code: 'no_layer_named',
+                                   params: { comp: 'Comp 1', layer: 'gone' } })) });
             } else if (name === 'layerMotion') {
                 const query = JSON.parse(args[0]);
                 callback({ comp: { id: 12, name: 'Comp 1', width: 1920, height: 1080, pixelAspect: 1, time: 0 },

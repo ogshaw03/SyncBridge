@@ -1,9 +1,12 @@
 """Check: switch to a newly installed version without restarting Maya (D-56; H-UPD-1, H-UPD-2, H-UPD-3).
 
     py -3 tools\\hot_reload_check.py [--maya 2023] [--scenario free|shown|undo|used]
+                                     [--from dist\\SyncBridge-<A>\\payload --to dist\\SyncBridge-<B>\\payload]
 
 Everything happens in a temporary folder; the real install, the user's Maya prefs, AE and the Start menu
 are never touched (LOCALAPPDATA, MAYA_APP_DIR, -CepRoot and -ProgramsDir point into it).
+
+--from / --to: two built releases instead (before a release: the published version -> the new one).
 
 1. install.ps1 installs this repository as version A (the running one).
 2. mayapy (Qt offscreen) runs from that install: the panel, the guide plug-in, a Maya marker (which makes the
@@ -17,7 +20,7 @@ are never touched (LOCALAPPDATA, MAYA_APP_DIR, -CepRoot and -ProgramsDir point i
    to unload it, H-UPD-3).
 
 Prints "OK" / "NG" per check and "RESULT PASS" / "RESULT FAIL"; the full log and the panel's pictures go to
-probe_results/hot_reload_<scenario>/.
+probe_results/hot_reload_<scenario>/ (with --to, hot_reload_<Maya>_<version B>_<scenario>/).
 """
 from __future__ import annotations
 
@@ -66,6 +69,11 @@ def make_payload(path, version=None):
             f.write("\n# changed by tools/hot_reload_check.py\n")
 
 
+def payload_version(payload):
+    with open(os.path.join(payload, "version.json"), encoding="utf-8") as f:
+        return json.load(f)["version"]
+
+
 def install_command(work, payload):
     return ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", os.path.join(payload, "install.ps1"),
             "-CepRoot", os.path.join(work, "cep"), "-ProgramsDir", os.path.join(work, "start"),
@@ -77,8 +85,15 @@ def driver(argv):
     parser = argparse.ArgumentParser()
     parser.add_argument("--maya", default="2023")
     parser.add_argument("--scenario", default="free", choices=("free", "shown", "undo", "used"))
+    parser.add_argument("--from", dest="payload_a", help="payload folder of a built release (version A)")
+    parser.add_argument("--to", dest="payload_b", help="payload folder of a built release (version B)")
     args = parser.parse_args(argv)
-    out = os.path.join(REPO, "probe_results", "hot_reload_%s" % args.scenario)
+    if bool(args.payload_a) != bool(args.payload_b):
+        parser.error("--from and --to go together")
+    name = args.scenario
+    if args.payload_b:
+        name = "%s_%s_%s" % (args.maya, payload_version(args.payload_b), args.scenario)
+    out = os.path.join(REPO, "probe_results", "hot_reload_%s" % name)
     shutil.rmtree(out, True)
     os.makedirs(out)
     work = tempfile.mkdtemp(prefix="sb_hot_reload_")
@@ -86,8 +101,12 @@ def driver(argv):
         os.makedirs(os.path.join(work, "maya_app", args.maya, "prefs"))
         os.makedirs(os.path.join(work, "Local"))
         payload_a, payload_b = os.path.join(work, "payload_a"), os.path.join(work, "payload_b")
-        make_payload(payload_a)
-        make_payload(payload_b, NEW_VERSION)
+        if args.payload_a:                      # copies: the release folders are not written to
+            shutil.copytree(args.payload_a, payload_a)
+            shutil.copytree(args.payload_b, payload_b)
+        else:
+            make_payload(payload_a)
+            make_payload(payload_b, NEW_VERSION)
         env = dict(os.environ, LOCALAPPDATA=os.path.join(work, "Local"), MAYA_APP_DIR=os.path.join(work, "maya_app"),
                    QT_QPA_PLATFORM="offscreen", QT_QPA_FONTDIR="C:/Windows/Fonts")
         for key in ("PYTHONPATH", "PYTHONHOME", "SYNCBRIDGE_SERVER_EXE"):
@@ -123,6 +142,7 @@ def inner(work, payload_b, out, scenario):
     import __main__
 
     results = []
+    new_version = payload_version(payload_b)
 
     def check(name, ok, detail=""):
         results.append(bool(ok))
@@ -161,7 +181,7 @@ def inner(work, payload_b, out, scenario):
     found = panel.check_installed()
     app.processEvents()
     panel.grab().save(os.path.join(out, "panel_bar.png"))
-    check("the bar shows the new version", found == NEW_VERSION and panel.update_bar.isVisible(),
+    check("the bar shows the new version", found == new_version and panel.update_bar.isVisible(),
           panel.update_label.text())
 
     old_panel = panel
@@ -169,12 +189,12 @@ def inner(work, payload_b, out, scenario):
     app.processEvents()
     check("switch() succeeded", ok)
     import syncbridge as new_syncbridge
-    check("the new modules run", new_syncbridge.__version__ == NEW_VERSION and new_syncbridge is not syncbridge,
+    check("the new modules run", new_syncbridge.__version__ == new_version and new_syncbridge is not syncbridge,
           "%s -> %s" % (old_version, new_syncbridge.__version__))
     new_ui = sys.modules["syncbridge_maya.ui"]
     new_panel = new_ui._window
     check("a new panel of the new version", new_panel is not None and new_panel is not old_panel
-          and NEW_VERSION in new_panel.windowTitle(), new_panel.windowTitle() if new_panel else "")
+          and new_version in new_panel.windowTitle(), new_panel.windowTitle() if new_panel else "")
     try:
         old_visible = old_panel.isVisible()
     except RuntimeError:
@@ -182,7 +202,7 @@ def inner(work, payload_b, out, scenario):
     check("the old panel is closed", not old_visible)
     log = new_panel.log.toPlainText() if new_panel else ""
     print("NOTE panel log: " + log.replace("\n", " | "))
-    check("the panel says it switched", (u"%s に切り替えました" % NEW_VERSION) in log)
+    check("the panel says it switched", (u"%s に切り替えました" % new_version) in log)
     check("no bar after the switch", not new_panel.update_bar.isVisible() and new_panel.check_installed() is None)
     new_panel.grab().save(os.path.join(out, "panel_after.png"))
 

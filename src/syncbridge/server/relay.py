@@ -166,6 +166,22 @@ class MotionFlow(LayersFlow):
         return out
 
 
+class RemapsFlow(LayersFlow):
+    """remaps.request {list, prints, focus, layers: [{comp_id, comp, layer_id, layer, print}]} from Maya (D-57):
+    AE answers the Time Remap of each layer (`unchanged` when its print is still the same) and, with `list`, the
+    layers of the comp open in AE that have one (their prints too with `prints`). Not recorded: it only reads,
+    every few seconds while Maya follows AE."""
+    DATA_TYPE = "ae_remaps"
+    MAYA_KIND = "remaps.export.request"
+
+    def payload(self, data: dict) -> dict:
+        layers = data.get("layers") or []
+        if not isinstance(layers, list) or not all(isinstance(x, dict) for x in layers):
+            raise RequestFailed(protocol.E_BAD_MESSAGE, "layers must be a list of AE layers")
+        return {"list": bool(data.get("list")), "prints": bool(data.get("prints")), "focus": bool(data.get("focus")),
+                "layers": [{k: x.get(k) for k in ("comp_id", "comp", "layer_id", "layer", "print")} for x in layers]}
+
+
 class PixelMapFlow(RelayToMaya):
     """pixelmap.request {info: SBCep.pixelMapInfo(), options} (D-24).
 

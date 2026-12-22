@@ -9,12 +9,13 @@ key markers, the scene settings and the layer map all use this one value.
 """
 from __future__ import annotations
 
-from typing import Tuple
+from typing import Callable, List, Tuple
 
 from maya import cmds
 
 NODE = "syncBridgeTiming"
 ATTR = "originFrame"
+listeners: List[Callable[[], None]] = []        # called after the Origin frame changed (koma, D-57)
 
 
 def origin() -> float:
@@ -43,6 +44,8 @@ def set_origin(value: float) -> bool:
         cmds.setAttr("%s.%s" % (NODE, ATTR), value)
     finally:
         cmds.undoInfo(stateWithoutFlush=was_on)
+    for fn in list(listeners):
+        fn()
     return True
 
 

@@ -10,7 +10,7 @@ Claude が利用者の PC の Maya・AE・Qt を使って変更を確かめる�
 | ビューポートの描画、ウィンドウ、操作の流れ | Maya の GUI を自動で操作して撮る | 3 |
 | 画面の見た目（変更前の相談） | Qt / ブラウザのモック | 4 |
 | Maya と AE の通信 | AE の代役（`tools/fake_ae.py`） | 5 |
-| AE 本体の挙動 | 今は利用者に依頼（自動化は 6 章の案、未検証） | 6 |
+| AE 本体の挙動 | スクリプトとパネルのデバッグ用ポートで自動（画面は操作しない） | 6 |
 
 ## 0. 守ること
 
@@ -54,6 +54,9 @@ $env:MAYA_APP_DIR = "$s\maya_app_dir2024"
 - レンダーの比較は Hardware 2.0（`tools/pixel_mapping/maya_render_check.py`、`src/syncbridge/pixelcheck/` で PNG を読む）。
 - mayapy では Viewport 2.0 がないので、**レンダーオーバーライド（ビューアー）と HUD は確かめられない** → 3 章。
 - mayapy で `QMessageBox` を出すと落ちる。Qt を使うなら `QApplication` を `maya.standalone.initialize` より先に作る。
+- 終わりは `maya.standalone.uninitialize()`。`os._exit(0)` だと、Maya のコールバックが残っているとき終了時に「Fatal Error」と
+  クラッシュの記録（`%TEMP%` の `MayaCrashLog*`）が残る（2026-12-22、`tools/koma`）。
+- 2023 と 2024 は別の `MAYA_APP_DIR` で同時に流せる。
 
 ## 3. Maya の GUI を自動で操作して撮る
 
@@ -107,6 +110,21 @@ Select-String -Path "$out\script_editor.txt" -Pattern "SyncBridge"      # プラ
   `probe_results/viewer_click_probe.txt` に書く。シーンは変更しない。
 - **実際のマウスで試す。** `QCursor.setPos` と `user32.mouse_event` で動かす。`WindowFromPoint` の窓が自分のプロセスのものか確かめてからクリックする。
 
+- **再生中の値は、フレームの間に測る。** `timeChanged` の中では 1 つ前のフレームの評価結果が返る。間隔 0 の QTimer で測る（`tools/koma/gui_koma_check.py`）。
+- **undo の確認の間に、取り消しに残る処理を挟まない。** `currentTime` と `cmds.autoKeyframe()` も取り消しの列に入る。利用者の Ctrl+Z は
+  `mel.eval('evalDeferred "undo"')` で送る（`Undo` の scriptJob がアイドルで動くため）。
+
+### 例: キャラのコマ割り（D-57、`tools/koma/`）
+
+| 道具 | 内容 |
+|---|---|
+| `koma_scene.py` | 検証用シーン（同じリグのリファレンス 2 つ、シーンのリグ、コンストレイン・スキン・クラスター・アニメーションレイヤー・ロック）と AE の代役 |
+| `maya_koma_check.py <出力先>` | mayapy の通し（118 項目） |
+| `maya_koma_panel_check.py <出力先>` | mayapy + Qt offscreen で本物のパネルを操作して撮る（36 項目） |
+| `gui_koma_check.py` | GUI の Maya で自動操作（33 項目）。maya-verify スキルの `run_gui.ps1` で `-name koma`（スクラッチに写して流す） |
+| `ae_koma_check.jsx` / `.py` | AE 本体での実測（25 項目、924 フレームの絵との比較）。6 章 |
+| `gui_koma_real_ae_check.py` | 本物の AE のパネル → 本物のハブ → GUI の Maya（32 項目）。6 章 |
+
 ## 4. 画面のモック（見た目を変える前に利用者に見せる）
 
 CLAUDE.md の決まり: UI の見た目を変えるときは、モックを撮って利用者に見せてから進める。
@@ -126,16 +144,49 @@ CLAUDE.md の決まり: UI の見た目を変えるときは、モックを撮�
 - サーバーと CEP の通信は Node のテスト（`tests/integration/cep_driver.js`）でも確かめている。
 - **代役で確かめたことは、AE 本体での確認ではない。** AE の挙動の仮説（H-AE-*）は ❓ のまま残す。
 
-## 6. AE 本体（今は利用者に依頼。自動化は未検証の案）
+## 6. AE 本体（画面を操作せずに自動で確かめる）
 
-今は、AE のパネル・JSX の変更は利用者に試してもらい、結果を受けて `PHASE0_RESEARCH.md` の H-AE-* を更新している。
-自動で確かめる方法として、次の案がある。**どれもこのプロジェクトではまだ試していない**（試したらここと PHASE0_RESEARCH.md に記録する）。
+2026-12-22 に AE 2027（27.0）で、起動 → スクリプトの実行 → パネルの操作 → GUI の Maya との通しまで動いた（ae-tool-verify スキルの `ae.ps1`）。
+
+1. 利用者の AE が起動していないことを確かめる（起動中なら、利用者のプロジェクトに触らないよう中止して相談する）。
+2. スクラッチに `.ae-verify.json` を置く（リポジトリに入れない）:
+   `{ "extensionId": "com.syncbridge.panel", "extensionDir": "<リポジトリ>/after_effects", "menuName": "SyncBridge", "debugPort": 8097, "aePath": "" }`。
+   `ae.ps1 -Setup` は使わない（レジストリを書く。必要なら利用者に頼む。`tools/dev_env_on.ps1` で開発用の状態になっていれば要らない）。
+3. パネルを動かすなら `after_effects/.debug` を置く（Git の管理外。終わったら消す）:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<ExtensionList><Extension Id="com.syncbridge.panel"><HostList><Host Name="AEFT" Port="8097"/></HostList></Extension></ExtensionList>
+```
+
+4. `ae.ps1 -Start` → ダイアログで止まったら `-Dialogs -Out <png>` で中身を見てから `-Key Enter`。
+   この PC では「クラッシュ修復オプション」（既定が「続行」）と「ディスクキャッシュの空き容量」の警告が続けて出る。
+5. JSX は `ae.ps1 -Run <file.jsx>`。結果はファイルに書く。パネルは `tools/koma/ae_panel.py`（`Panel().js(...)` / `.host(...)`）。
+6. 終わったら、自分で起動した AE を普通に閉じ（`app.quit()`。強制終了すると次の起動で修復のダイアログが出る）、`.debug` と `%TEMP%` のファイルを消す。
+
+キャラのコマ割りの流し方:
+
+```powershell
+py -3 tools\koma\ae_koma_check.py pictures "$s\ae_koma"        # 番号ごとに色の違う連番
+# ae.ps1 -Run tools\koma\ae_koma_check.jsx
+py -3 tools\koma\ae_koma_check.py compare "$s\ae_koma"         # AE が描いた絵の番号と、SyncBridge の計算を比べる
+# 本物の通し: 専用のハブ（別のポートと SYNCBRIDGE_SESSION_DIR）を立て、同じ環境変数で run_gui.ps1 -name komaae
+```
+
+分かったこと:
+- **2026-11-11 にパネルが立ち上がらなかった理由は、起動時の「クラッシュ修復オプション」のダイアログ**だったと考えられる（閉じるとすぐパネルが開いた）。
+- `CompItem.saveFrameToPng` は後から書き出される（スクリプトが終わってもファイルは増えていく）。最後のフレームができるまで待つ。
+- 書き出す PNG の値はプロジェクトの作業色空間と色深度による（リニア化した作業色空間ではリニアの値、32bpc ではその 1/10 で 16bit）。
+- **プロジェクトの設定を変えない。** 新規プロジェクトは直前の設定を引き継ぐ（H-AE-40）。変えたら元に戻してから閉じる。
+- 同時につなぐ Maya は 1 つ（ハブは最後につないだ Maya へ送る）。2023 と 2024 は順に流す。
+
+最初に考えた案（2026-10）:
 
 | 案 | 内容 | できそうなこと |
 |---|---|---|
-| `AfterFX.exe -r <file.jsx>` | Adobe のスクリプトガイドにある起動の仕方。起動中の AE があればそこで JSX を実行するはず | テスト用のプロジェクトを作り、`SBCep.*` を呼んで結果をファイルに書く |
-| CEP のリモートデバッグ | 拡張機能のフォルダに `.debug` を置くと、パネルが Chrome の開発者ツールのポートを開く | 本物の AE の中でパネルのボタンを押し、ログを読む |
-| `aerender.exe` | コマンドラインのレンダー | レンダー結果の比較（P0-6） |
+| `AfterFX.exe -r <file.jsx>` | ✅ 使っている。起動中の AE で JSX を実行する | テスト用のプロジェクトを作り、`SBCep.*` を呼んで結果をファイルに書く |
+| CEP のリモートデバッグ | ✅ 使っている。拡張機能のフォルダに `.debug` を置くと、パネルが Chrome の開発者ツールのポートを開く | 本物の AE の中でパネルのボタンを押し、ログを読む |
+| `aerender.exe` | 未検証。コマンドラインのレンダー | レンダー結果の比較（P0-6） |
 
 試した記録:
 - **2026-11-11、CEP のリモートデバッグ（`tools/ae_hot_reload_check.py`、D-56）:** 開発用のリンクを一時的に本物のフォルダ（`.debug` 入り）に

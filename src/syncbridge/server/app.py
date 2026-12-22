@@ -21,7 +21,7 @@ from . import hubstate
 from .admin import create_admin_router
 from .connections import ConnectionManager
 from .flow import TransferFlow
-from .relay import GuideFlow, LayersFlow, MarkerFlow, MotionFlow, PixelMapFlow
+from .relay import GuideFlow, LayersFlow, MarkerFlow, MotionFlow, PixelMapFlow, RemapsFlow
 from .settings_flow import SettingsFlow
 from .livesync import LiveSync
 from .timesync import TimeSync
@@ -34,6 +34,7 @@ CLOSE_PROTOCOL = 4400
 CLOSE_REPLACED = 4409
 LOGGERS = ("syncbridge", "uvicorn.error")   # what the monitor sees (not uvicorn.access)
 LOG_FORMAT = "%(asctime)s %(name)s %(levelname)s %(message)s"
+QUIET_KINDS = ("remaps.request",)           # asked every few seconds by itself (D-57): logged as DEBUG
 
 
 def create_app(token: str, idle_timeout: Optional[float] = None,
@@ -64,7 +65,8 @@ def create_app(token: str, idle_timeout: Optional[float] = None,
               "settings.request": SettingsFlow(manager, history=history, **flow_args),
               "pixelmap.request": PixelMapFlow(manager, history=history, **relay_args),
               "layers.request": LayersFlow(manager, history=history, **relay_args),
-              "motion.request": MotionFlow(manager, history=history, **relay_args)}
+              "motion.request": MotionFlow(manager, history=history, **relay_args),
+              "remaps.request": RemapsFlow(manager, history=history, **relay_args)}
     timesync = TimeSync(manager)
     livesync = LiveSync(manager)
     state = types.SimpleNamespace(manager=manager, flow=flow, history=history, logbuf=logbuf, bus=bus,
@@ -162,8 +164,9 @@ def create_app(token: str, idle_timeout: Optional[float] = None,
                         log.info("%s requests %s", client.client_id, msg["data"].get("direction"))
                         task = asyncio.create_task(_transfer(flow, client, msg))
                     else:
-                        log.info("%s sends %s", client.client_id, msg["kind"])
-                        task = asyncio.create_task(_transfer(relays[msg["kind"]], client, msg))
+                        level = logging.DEBUG if msg["kind"] in QUIET_KINDS else logging.INFO
+                        log.log(level, "%s sends %s", client.client_id, msg["kind"])
+                        task = asyncio.create_task(_transfer(relays[msg["kind"]], client, msg, level))
                     tasks.add(task)
                     task.add_done_callback(tasks.discard)
                     continue
@@ -180,9 +183,9 @@ def create_app(token: str, idle_timeout: Optional[float] = None,
     return app
 
 
-async def _transfer(flow, client, msg) -> None:
+async def _transfer(flow, client, msg, level: int = logging.INFO) -> None:
     await flow.handle(client, msg)
-    log.info("transfer by %s finished", client.client_id)
+    log.log(level, "transfer by %s finished", client.client_id)
 
 
 async def _replace(old, new) -> None:

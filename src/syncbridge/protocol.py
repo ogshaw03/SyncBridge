@@ -39,6 +39,10 @@ AE layers for Maya's layer map (D-28):
     maya -> server    motion.request {comp_id, comp, layer_id, layer, times}  (Phase 3, D-30)
                       server -> ae  motion.export.request (same)
     ae -> server      motion.export.result {comp, layer, samples}   server -> maya  motion.result (same, ...)
+Time Remaps for the characters' timing in Maya (D-57); AE only reads:
+    maya -> server    remaps.request {list, prints, focus, layers: [{comp_id, comp, layer_id, layer, print}]}
+                      server -> ae  remaps.export.request (same)
+    ae -> server      remaps.export.result {remaps, [comp, candidates, others]}   server -> maya  remaps.result (same, ...)
 Time slider sync (D-22), no replies:
     client -> server  time.sync {enabled, follow_playback}   server -> all  time.sync.state {...}
     client -> server  time.update {t}    server -> the other app  time.set {t, source}
@@ -102,6 +106,8 @@ REPLIES = {
     "layers.export.request": "layers.export.result",
     "motion.request": "motion.result",
     "motion.export.request": "motion.export.result",
+    "remaps.request": "remaps.result",
+    "remaps.export.request": "remaps.export.result",
 }
 
 # required data fields per kind (minimal structural validation)
@@ -141,6 +147,10 @@ REQUIRED = {
     "motion.result": ("samples",),
     "motion.export.request": ("times",),
     "motion.export.result": ("samples",),
+    "remaps.request": (),
+    "remaps.result": ("remaps",),
+    "remaps.export.request": (),
+    "remaps.export.result": ("remaps",),
     "time.sync": ("enabled",),
     "time.sync.state": ("enabled",),
     "time.update": ("t",),

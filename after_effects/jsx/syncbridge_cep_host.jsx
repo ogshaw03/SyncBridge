@@ -508,8 +508,132 @@ var SBCep = (function () {
         } catch (e) { return fail(e); }
     }
 
+    // ---- the characters' timing in Maya (D-57): the Time Remap of layers. Reads only, nothing is changed. ----
+    //   argsText = {list, prints, focus, layers: [{comp_id, comp, layer_id, layer, print}]} as JSON text.
+    //   remaps[i] answers layers[i]: {unchanged: true} when its print is the same, else the source time at every
+    //   comp frame, or {error, code, params}. list: also the layers of the comp open in AE with a Time Remap
+    //   (prints: with their prints, to tell passes of one character from other timings).
+    //   focus (a button in Maya, not the reading every few seconds): when the panel has AE's focus,
+    //   app.project.activeItem is null; the viewer is made active to ask again.
+    //   H-AE-38: AE shows the source picture whose time has begun (floor), and the value just after the
+    //   frame's own time is the one of a hold key on that frame (0.1.21: one ulp before it is the key before).
+    var AFTER_FRAME = 1e-6;             // seconds
+
+    function openComp(focus) {
+        var comp = app.project.activeItem, viewer;
+        if (!(comp instanceof CompItem) && focus) {
+            viewer = app.activeViewer;
+            if (viewer && viewer.type === ViewerType.VIEWER_COMPOSITION) {
+                viewer.setActive();
+                comp = app.project.activeItem;
+            }
+        }
+        return (comp instanceof CompItem) ? comp : null;
+    }
+
+    function hasRemap(layer) {
+        return !!(layer instanceof AVLayer && layer.source && layer.canSetTimeRemapEnabled && layer.timeRemapEnabled);
+    }
+
+    function remapValues(comp, prop) {
+        var out = [], count = Math.round(comp.duration * comp.frameRate), i;
+        for (i = 0; i < count; i++) {
+            out.push(prop.valueAtTime(i * comp.frameDuration + AFTER_FRAME, false));
+        }
+        return out;
+    }
+
+    // Asked every two seconds: the ease is read only where it shapes the time (hold and linear keys have none).
+    function remapKeys(prop) {
+        var out = [], bezier = KeyframeInterpolationType.BEZIER, k, n = prop.numKeys, a, b;
+        for (k = 1; k <= n; k++) {
+            a = prop.keyInInterpolationType(k);
+            b = prop.keyOutInterpolationType(k);
+            out.push(prop.keyTime(k) + ':' + prop.keyValue(k) + ':' + a + ',' + b);
+            if (a === bezier || b === bezier) {
+                out.push(easeText(prop.keyInTemporalEase(k)) + '|' + easeText(prop.keyOutTemporalEase(k)));
+            }
+        }
+        if (n === 0) { out.push('v' + prop.value); }
+        if (prop.expressionEnabled) { out.push('x' + prop.expression); }
+        return out.join(';');
+    }
+
+    function remapPrint(comp, layer, prop) {
+        var src = layer.source;
+        var text = [comp.frameRate, comp.duration, src.id, src.name, src.frameRate, src.duration, remapKeys(prop)].join('|');
+        if (prop.expressionEnabled) { text += '|' + remapValues(comp, prop).join(','); }   // it may read anything
+        return text;
+    }
+
+    function remapSource(layer) {
+        var src = layer.source, main = src.mainSource, file = src.file;
+        return { id: src.id, name: src.name, kind: layerKind(layer), frameRate: src.frameRate, duration: src.duration,
+                 loop: (main && main.loop) ? main.loop : 1, file: file ? decodeURI(file.name) : null };
+    }
+
+    // Ids are the project's own: in another project the same ids can be another layer, with other names.
+    function findRemapLayer(q) {
+        var comp = findComp(q.comp_id, q.comp), layer = findLayerIn(comp, q.layer_id, q.layer);
+        if (comp.name !== q.comp && layer.name !== q.layer) {
+            comp = findComp(null, q.comp);
+            layer = findLayerIn(comp, null, q.layer);
+        }
+        return { comp: comp, layer: layer };
+    }
+
+    function readRemap(q) {
+        var found, prop, print, out;
+        try {
+            found = findRemapLayer(q);
+            out = { comp_id: found.comp.id, comp_name: found.comp.name, layer_id: found.layer.id, layer: found.layer.name };
+            if (!hasRemap(found.layer)) {
+                throw SB.userError('Time Remap is off on layer "' + found.layer.name + '".', 'remap_off',
+                                   { layer: found.layer.name });
+            }
+            prop = found.layer.property('ADBE Time Remapping');
+            print = remapPrint(found.comp, found.layer, prop);
+            out.print = print;
+            if (q.print && q.print === print) {
+                out.unchanged = true;
+                return out;
+            }
+            out.comp = { frameRate: found.comp.frameRate, frameDuration: found.comp.frameDuration,
+                         duration: found.comp.duration };
+            out.source = remapSource(found.layer);
+            out.values = remapValues(found.comp, prop);
+            return out;
+        } catch (e) {
+            return { error: (e && e.message) ? e.message : String(e), user: !!(e && e.sbUser),
+                     code: (e && e.sbCode) ? e.sbCode : null, params: (e && e.sbParams) ? e.sbParams : null };
+        }
+    }
+
+    function layerRemaps(argsText) {
+        try {
+            var args = SBJSON.parse(argsText), wanted = args.layers || [], out = { remaps: [] }, comp, i, layer;
+            for (i = 0; i < wanted.length; i++) { out.remaps.push(readRemap(wanted[i])); }
+            if (args.list) {
+                comp = openComp(args.focus);
+                out.comp = comp ? { id: comp.id, name: comp.name } : null;
+                out.candidates = [];
+                out.others = 0;
+                for (i = 1; comp && i <= comp.numLayers; i++) {
+                    layer = comp.layer(i);
+                    if (!hasRemap(layer)) { out.others++; continue; }
+                    out.candidates.push({ comp_id: comp.id, comp: comp.name, layer_id: layer.id, layer: layer.name,
+                                          index: i, source: layer.source.name,
+                                          print: args.prints ? remapPrint(comp, layer,
+                                              layer.property('ADBE Time Remapping')) : null });
+                }
+            }
+            return ok(out);
+        } catch (e) { return fail(e); }
+    }
+
     return {
         readSession: readSession,
+        layerRemaps: layerRemaps,
         pixelMapInfo: pixelMapInfo,
         layersInfo: layersInfo,
         layerMotion: layerMotion,

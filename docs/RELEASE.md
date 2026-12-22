@@ -1,6 +1,6 @@
 # 配布（リリース）
 
-最終更新: 2026-11-11 / 現在の配布: **0.1.20（先行配布。Phase 1〜3 の一部: タイムワープ、シーン設定と時間の同期、Pixel Mapping・レイヤーマップ・ビューアー。インストーラーの EXE とパネルからの更新）**
+最終更新: 2026-12-22 / 現在の配布: **0.1.22（先行配布。Phase 1〜3 の一部: タイムワープ、シーン設定と時間の同期、Pixel Mapping・レイヤーマップ・ビューアー。インストーラーの EXE とパネルからの更新）**
 
 ## 1. 先行配布 0.1.0 の範囲（D-14）
 
@@ -133,7 +133,7 @@ Python と `.venv` はこの PC から消せないので、Python のない PC �
 | H-AE-18 | 自己署名した ZXP を展開したパネルが、PlayerDebugMode なしで AE 26.5 に読み込まれる | PlayerDebugMode を 0 に戻した PC（または未設定の PC）でパネルが開くか |
 | H-AE-19 | マニフェストの `<CEFCommandLine><Parameter>--enable-nodejs</Parameter>` で、パネルの JS から `window.cep_node.require('child_process')` が使え、`SyncServer.exe update list` を起動して結果を読める（D-46） | AE のパネルの「ヘルプ → SyncBridge について / 更新…」で一覧が出るか |
 | H-AE-35 | `--enable-nodejs` を付けたパネルで、CEP の版によってはページに Node の `module` ができ、UMD の書き出しが画面向けのグローバルを作らない（0.1.16 / 0.1.17 が会社の PC で動かなかった原因の推定。家の AE 26.5 では起きない）。0.1.18 で `sbclient.js` を直した | ✅ 2026-10-29、会社の PC で 0.1.18 に更新すると AE が接続できた（利用者の報告）。AE の版は未記録 |
-| H-UPD-1 | Maya と AE を開いたまま、About から起動したインストーラー（EXE の「インストール」/ zip の Install.bat）で更新でき、再起動すると新しい版になる（AE のパネルのフォルダ・Maya のスクリプトが使用中で置き換えられない、ということがない）。0.1.21 からは再起動の代わりにパネルの「切り替える」（D-56） | Maya と AE を開いたまま、About から別の版に更新して再起動する。2026-11-11: **Maya 側は ✅**（`install.ps1` が、そこから動いている mayapy 2023 / 2024 と GUI の Maya 2023 / 2024 のスクリプト・プラグインを置き換えられた、`tools/hot_reload_check.py`）。**AE 側は ❓**（パネルを開いたままのフォルダの置き換えは、AE 2027 のパネルが立ち上がらず確かめられなかった） |
+| H-UPD-1 | Maya と AE を開いたまま、About から起動したインストーラー（EXE の「インストール」/ zip の Install.bat）で更新でき、再起動すると新しい版になる（AE のパネルのフォルダ・Maya のスクリプトが使用中で置き換えられない、ということがない）。0.1.21 からは再起動の代わりにパネルの「切り替える」（D-56） | Maya と AE を開いたまま、About から別の版に更新して再起動する。2026-11-11: **Maya 側は ✅**（`install.ps1` が、そこから動いている mayapy 2023 / 2024 と GUI の Maya 2023 / 2024 のスクリプト・プラグインを置き換えられた、`tools/hot_reload_check.py`）。**2026-12-22: AE 側も ✅**（AE 27.0。パネルを開いたまま置き換えて「切り替える」、0.1.21 → 0.1.22 の配布物、`tools/ae_hot_reload_check.py`）。以下は 2026-11-11 の記録: AE 側は（パネルを開いたままのフォルダの置き換えは、AE 2027 のパネルが立ち上がらず確かめられなかった） |
 | H-PKG-1 | PyInstaller で作った `SyncServer.exe` が、ウイルス対策ソフトや SmartScreen に止められない | 利用者の PC で Connect できるか |
 | H-PKG-2 | Python の入っていない PC で動く | 別の PC でインストールして転送する |
 | H-PKG-3 | 署名していないインストーラーの EXE（Inno Setup）が、会社の PC で SmartScreen の「詳細情報 → 実行」で動き、ウイルス対策ソフトや規定に止められない | 会社の PC で EXE をダウンロード（またはコピー）して実行し、「アプリ」からアンインストールする |
@@ -157,7 +157,17 @@ Python と `.venv` はこの PC から消せないので、Python のない PC �
 | 0.1.18 | 2026-10-29 | 会社の PC で 0.1.16 / 0.1.17 の AE パネルが動かなかった問題の修正（`sbclient.js`、H-AE-35）。EXE 34.4MB、SHA-256 5875fb34…、zip 45.9MB、SHA-256 e4bda1d7…。テスト 409 件、ブラウザで症状の再現と修正を確認。0.1.16 / 0.1.17 からは Maya のパネルか EXE で更新（AE のパネルの更新の画面は動かないため）。会社の PC で AE が接続できることを利用者が確認（H-AE-35 ✅）。リリースノート `docs/release_notes/0.1.18.md`。タグ v0.1.18 |
 | 0.1.20 | 2026-11-11 | DirectX 11 でビューアーのクリックが効かない問題の修正（D-51、H-MY-48）、専用カメラの解像度ゲートを消す（D-53）、単独で素材の全体を見る（D-52）と原図の枠（D-54）、Maya だけのマーカー（D-55）、Origin frame を今の位置で合わせる（D-50）。プラグイン `syncbridge_layer_stack` r18、`syncbridge_guide` 変更。EXE 34.4MB、SHA-256 89bd0eb4…、zip 45.9MB、SHA-256 dd2f4593…。テスト 427 件、mayapy 2023 / 2024、Maya 2023 / 2024 の GUI を自動で操作（OpenGL / DirectX 11）。利用者の PC で OpenGL での修正を確認。**利用者の PC の DirectX 11、単独・原図の枠・Maya のマーカーの手での操作は未確認**。リリースノート `docs/release_notes/0.1.20.md`。タグ v0.1.20 |
 | 0.1.21 | 2026-11-18 | AE → Maya が停止キーで「conversion 2.0000 f」と止まる問題の修正（確認の計算の丸め、`core/validation.py`）、Maya のマーカーをビューの左上にも表示（D-55 の追加）、Maya / AE を開いたままの更新（D-56、パネルの「切り替える」）。プラグイン `syncbridge_guide` 変更。EXE 34.4MB、SHA-256 faee4522…、zip 45.9MB、SHA-256 dff47549…。テスト 440 件、mayapy 2023 / 2024（`tools/hot_reload_check.py` 4 通り）、Maya 2023 / 2024 の GUI を自動で操作（DirectX 11）。0.1.20 からは開き直しが要る。**利用者のシーンでの停止キーの転送、AE 本体での切り替え（H-AE-36、H-AE-37、H-UPD-1 の AE 側）は未確認**。リリースノート `docs/release_notes/0.1.21.md`。タグ v0.1.21 |
+| 0.1.22 | 2026-12-22 | キャラのコマ割り（D-57。AE のタイムリマップの使いのフレームのポーズを、Maya でキャラクターごとに出す）、「キーのマーカー」を「リマップのキー位置」に改名、Maya のパネルの最小幅 380。プラグイン `syncbridge_guide` 変更（Show メニューの名前）。EXE 34.5MB、SHA-256 7dcd8284…、zip 46.0MB、SHA-256 4f1dfec5…。テスト 486 件、mayapy と GUI の Maya 2023 / 2024、AE 27.0（描いた絵との比較 924 フレーム、本物の通し）。**配布物そのもので、0.1.21 からの「切り替える」を Maya と AE で確認**（AE では初めて）、EXE のインストール・ハブ・アンインストールも確認。**利用者の作業シーンと実際のリグ、AE 27.0 以外は未確認**。リリースノート `docs/release_notes/0.1.22.md`。タグ v0.1.22 |
 | 0.1.19 | 2026-10-29 | ビューアーで、レイヤーの動き（Film Translate・Post Scale・Roll のキー）につれて枠ごと画面が動く問題の修正（D-48）、プラグイン r15（Film Roll の単位）。EXE 34.4MB、SHA-256 19e79748…、zip 45.9MB、SHA-256 ee063000…。テスト 412 件、mayapy 2023 / 2024（`tools/maya_viewer_steady_check.py`）、Maya 2023 / 2024 の GUI を自動で操作。利用者の作業シーンで直ったことを確認（利用者の報告）。リリースノート `docs/release_notes/0.1.19.md`。タグ v0.1.19 |
+
+### 公開の前に、配布物そのもので確かめること（0.1.22 から）
+
+```powershell
+# 公開中の版 → 新しい版の「切り替える」（Maya を開いたまま。2023 / 2024、free / shown は同時に流せる）
+py -3 tools\hot_reload_check.py --maya 2024 --scenario shown --from dist\SyncBridge-<公開中>\payload --to dist\SyncBridge-<新しい版>\payload
+# AE を開いたまま（docs/VERIFICATION.md 6 章。--probe-js / --probe-host は、新しい版だけで真になる式）
+py -3 tools\ae_hot_reload_check.py --from dist\SyncBridge-<公開中>\payload --to dist\SyncBridge-<新しい版>\payload --probe-js "..." --probe-host "..."
+```
 
 ### 0.1.0 の利用者テストで見つかった問題（次の版で修正）
 

@@ -118,17 +118,17 @@ Select-String -Path "$out\script_editor.txt" -Pattern "SyncBridge"      # プラ
   溜まる前の数字だけで「ずっと重い」と判断した（2026-12-22、測り直して訂正）。`cmds.cacheEvaluator(waitForCache=8.0)` で待つ。
 - **重さは 1 つずつ測る。** 2 つの Maya を同時に動かすと数字が狂う。
 
-### 例: キャラのコマ割り（D-57〜D-59、`tools/koma/`）
+### 例: キャラのコマ割り（D-57〜D-60、`tools/koma/`）
 
 | 道具 | 内容 |
 |---|---|
 | `koma_scene.py` | 検証用シーン（同じリグのリファレンス 2 つ、シーンのリグ、コンストレイン・スキン・クラスター・アニメーションレイヤー・ロック）と AE の代役 |
-| `maya_koma_check.py <出力先>` | mayapy の通し（148 項目。D-58 のマーカーを含む） |
+| `maya_koma_check.py <出力先>` | mayapy の通し（164 項目。D-58 のマーカー、0.1.23 で保存したシーンからの切り替えを含む） |
 | `maya_koma_panel_check.py <出力先>` | mayapy + Qt offscreen で本物のパネルを操作して撮る（43 項目）。出力をファイルに流すときは `PYTHONIOENCODING=utf-8` |
 | `maya_koma_hold_check.py <出力先>` | mayapy: 前後の絵を留める設定（D-59、35 項目）。不規則な 64 本のカーブを 5 種のコマ割りで直し、直した絵だけが変わるか・足したキーが使いのフレームだけか・取り消しを見る。`KOMA_SEED` で別の乱数 |
 | `koma_load.py <スクラッチ>` | 重さの計測: 3 体 × 3000 カーブのシーンを作り、操作ごとの時間を測る（mayapy）。`SF_REPO` で別の版も測れる |
 | `gui_koma_load_check.py` | 重さの計測: 同じシーンで、GUI の Maya が固まる時間・再生の 1 周目・キャッシュが溜まる時間・その後の再生を測る（`-name komaload`、`SF_KOMA_SCENE`、`SF_KOMA_TOOLS`） |
-| `gui_koma_check.py` | GUI の Maya で自動操作（48 項目）。maya-verify スキルの `run_gui.ps1` で `-name koma`（スクラッチに写して流す） |
+| `gui_koma_check.py` | GUI の Maya で自動操作（56 項目。タイムスライダーの目盛りに SyncBridge のキーが出ないことを含む）。maya-verify スキルの `run_gui.ps1` で `-name koma`（スクラッチに写して流す） |
 | `ae_koma_check.jsx` / `.py` | AE 本体での実測（44 項目、924 フレームの絵との比較。キーの位置を含む）。6 章 |
 | `gui_koma_real_ae_check.py` | 本物の AE のパネル → 本物のハブ → GUI の Maya（35 項目）。6 章 |
 

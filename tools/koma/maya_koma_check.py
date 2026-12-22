@@ -334,6 +334,8 @@ koma.remove_characters([c["id"] for c in koma.stored()["characters"]])
 compare("all rows removed", reference, scene.poses(FRAMES), held=False)
 check("inputs and keys as before", scene.curve_state() == curves)
 check("the time curves stay for the undo queue", len(koma._warps()) >= 3)
+check("no conversion nodes are left behind", len(cmds.ls("syncBridgeKomaFrame*")) == len(koma._all_warps("animCurveUT")),
+      cmds.ls("syncBridgeKomaFrame*"))
 cmds.undo()
 koma._after_undo()
 compare("undone", reference, scene.poses(FRAMES))
@@ -343,7 +345,44 @@ cmds.file(rename=saved.replace("saved", "removed"))
 cmds.file(save=True, type="mayaAscii", force=True)
 cmds.file(saved.replace("saved", "removed"), open=True, force=True)
 koma._on_scene()
-check("they are gone when the scene is opened again", koma._warps() == {}, koma._warps())
+check("they are gone when the scene is opened again", koma._warps() == {} and not cmds.ls("syncBridgeKomaFrame*"), koma._warps())
+
+# -- 10a. a scene of 0.1.22 / 0.1.23: the time curves were animCurveTT (H-MY-64) ----------------------------------------------
+cmds.file(saved, open=True, force=True)
+koma._on_scene()
+
+
+def as_before():
+    """The time curves as 0.1.23 made them, in place of ours."""
+    old = {}
+    for char_id, warp in koma._warps().items():
+        old[warp] = cmds.createNode("animCurveTT", name="syncBridgeKomaOld1", skipSelect=True)
+        cmds.addAttr(old[warp], longName=koma.WARP_ATTR, dataType="string")
+        cmds.setAttr("%s.%s" % (old[warp], koma.WARP_ATTR), char_id, type="string")
+        cmds.connectAttr("time1.unwarpedTime", old[warp] + ".input")
+        for frame, shown in koma._state()["plans"][char_id]["keys"]:
+            cmds.setKeyframe(old[warp], time=frame, value=shown, inTangentType="linear", outTangentType="step")
+        for plug in cmds.listConnections(warp + ".output", source=False, destination=True, plugs=True):
+            cmds.connectAttr(old[warp] + ".output", plug, force=True)
+    cmds.delete(list(old))
+    return sorted(old.values())
+
+
+olds = as_before()
+check("(time curves of 0.1.23)", len(olds) == 3 and not koma._warps() and all(cmds.listConnections(n + ".output") for n in olds), olds)
+compare("(their poses)", reference, scene.poses(FRAMES))
+cmds.file(rename=saved.replace("saved", "of_0123"))
+cmds.file(save=True, type="mayaAscii", force=True)
+koma.watch()                                                # as after "switch" in an open scene: the undo queue is not empty
+compare("switched in the open scene", reference, scene.poses(FRAMES))
+check("the old ones are free, and stay for the undo queue", len(koma._warps()) == 3 and all(
+    cmds.objExists(n) and not cmds.listConnections(n + ".output") for n in olds), koma._warps())
+cmds.file(saved.replace("saved", "of_0123"), open=True, force=True)
+koma._on_scene()
+compare("opened", reference, scene.poses(FRAMES))
+check("the old ones are gone", len(koma._warps()) == 3 and not cmds.ls("syncBridgeKomaOld*"), cmds.ls("syncBridgeKoma*"))
+koma.set_all_enabled(False)
+compare("turned off", reference, scene.poses(FRAMES), held=False)
 
 # -- 10b. edits between the looks at the scene: a curve's keys are read once and noted from then on ------------------------
 cmds.file(saved, open=True, force=True)

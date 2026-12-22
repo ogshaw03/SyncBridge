@@ -193,6 +193,34 @@ def selected_bg():
     cmds.select("charaA:arm_ctrl")
 
 
+SLIDER_ASKS = [(node, option) for node in ("charaA:arm_ctrl", "charaB:body_ctrl")          # both in an animation layer
+               for option in ("active", "activeAndSelected", "allAffecting", "animLayerEditor")]
+
+
+def slider_ask(node, option):
+    """The Time Slider shows the user's own keys: ours are behind the curves of a control in an animation layer (H-MY-64).
+    It looks at the selection when Maya is idle: read in the next step."""
+    def step():
+        cmds.timeControl(mel.eval("$sbTmp = $gPlayBackSlider"), e=True, animLayerFilterOptions=option)
+        cmds.select(node)
+    return step
+
+
+def slider_answer(node, option):
+    def step():
+        control = mel.eval("$sbTmp = $gPlayBackSlider")
+        names = cmds.timeControl(control, q=True, animCurveNames=True) or []
+        ours = set(cmds.ls("*." + koma.WARP_ATTR, objectsOnly=True))
+        check("no key of ours on the Time Slider: %s, %s" % (node, option), len(ours) == 3 and len(names) >= 2 and not ours & set(names),
+              (len(names), sorted(ours & set(names))))
+        cmds.timeControl(control, e=True, animLayerFilterOptions="activeAndSelected")
+        cmds.select("charaA:arm_ctrl")
+    return step
+
+
+SLIDER_STEPS = [make(*ask) for ask in SLIDER_ASKS for make in (slider_ask, slider_answer)]
+
+
 def markers_off():
     STATE["panel"].koma.markers_check.click()
     marked("turned off", None)
@@ -441,7 +469,7 @@ def without_panel():
 
 
 STEPS = [build, open_panel, wait, add_rows, wait, wait, add_prop, wait, linked, wait, picture, wait, picture_wide,
-         select_a, wait, selected_a, wait, selected_b, wait, selection_undone, wait, selection_redone, wait, selected_bg, wait,
+         select_a, wait, selected_a, wait, selected_b, wait, selection_undone, wait, selection_redone, wait, selected_bg, wait] + SLIDER_STEPS + [
          markers_off, playing, wait, wait, wait, wait, wait, wait, played, autokey, wait, keyed, wait, undone, wait, redone, wait,
          before_skey, skey, wait, skeyed, wait, skey_undone,
          hold_on, wait, hold_key, wait, hold_keyed, wait, hold_undone, wait, hold_redone, wait, hold_own, wait, hold_own_keyed,

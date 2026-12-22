@@ -8,10 +8,13 @@
 When AE shows the render of frame 2 at frame 3, the character shows its pose of frame 2 at frame 3, and a key
 the user sets at frame 3 goes to frame 2: both frames are the same picture.
 
-How: one time curve per character (animCurveTT, stepped, frame -> shown frame) feeds the time input of the
-character's own anim curves, like the Scene Time Warp but for these curves only. It is driven by
-time1.unwarpedTime, so a Scene Time Warp in the scene is not added on top. Turning it off disconnects it: the
-keys were never changed.
+How: one time curve per character (stepped, frame -> shown frame) feeds the time input of the character's own anim
+curves, like the Scene Time Warp but for these curves only. It is driven by time1.unwarpedTime, so a Scene Time Warp
+in the scene is not added on top. Turning it off disconnects it: the keys were never changed.
+
+The curve is an animCurveUT, driven by the frame as a plain number: for a control in an animation layer the Time Slider
+also shows the keys of an animCurveTT behind its curves, and "next key" stops at them (H-MY-64). 0.1.22 and 0.1.23 made
+an animCurveTT: their scenes get the new one when they are opened.
 
 The user's rule: the rig is never touched. No node, attribute or connection is made on a rig's nodes, and nothing
 in a reference is edited: only anim curves of this scene get a connection to their time input. Curves inside a
@@ -48,6 +51,9 @@ READINGS_ATTR = "readings"               # core.dump_remaps
 TIME_INPUTS_ATTR = "timeInputs"          # UUIDs of curves that had time1 connected: connected again when freed
 WARP_ATTR = "syncBridgeCharacter"        # on our time curves: the character id
 WARP_NAME = "syncBridgeKoma1"
+WARP_TYPE, OLD_WARP_TYPE = "animCurveUT", "animCurveTT"
+CONVERTED_PER_SECOND = 6000              # what a timeToUnitConversion counts a second as, in every scene file (H-MY-65)
+EARLY = 0.001                            # of a frame: our keys are this much before it, no rounding can miss them
 FOLLOW_CHUNK = "SyncBridge koma keys"    # the undo step that moves a key; undone and redone with the user's own
 VAR_FOLLOW = "syncBridgeKomaFollow"
 STATE_KEY = "_syncbridge_koma"           # in __main__: callbacks survive the SB Dev reload of this module
@@ -304,7 +310,7 @@ def _plug(name: str) -> om.MPlug:
 
 
 def _is_warp(fn: om.MFnDependencyNode) -> bool:
-    return fn.typeName == "animCurveTT" and fn.hasAttribute(WARP_ATTR)
+    return fn.typeName in (WARP_TYPE, OLD_WARP_TYPE) and fn.hasAttribute(WARP_ATTR)
 
 
 def _input(fn: om.MFnDependencyNode) -> Tuple[Optional[str], Optional[om.MPlug]]:
@@ -374,12 +380,17 @@ def _ui_value(kind: str, value: float) -> float:
 
 
 # ---- records -> scene -------------------------------------------------------------------------------------
+def _all_warps(kind: str) -> List[str]:
+    """Of this scene (not those of a referenced scene)."""
+    return [n for n in cmds.ls("*." + WARP_ATTR, objectsOnly=True, type=kind) or []
+            if not cmds.referenceQuery(n, isNodeReferenced=True)]
+
+
 def _warps() -> Dict[str, str]:
-    """{character id: time curve} of this scene (not those of a referenced scene)."""
+    """{character id: time curve}"""
     out = {}
-    for node in cmds.ls("*." + WARP_ATTR, objectsOnly=True, type="animCurveTT") or []:
-        if not cmds.referenceQuery(node, isNodeReferenced=True):
-            out.setdefault(cmds.getAttr("%s.%s" % (node, WARP_ATTR)), node)
+    for node in _all_warps(WARP_TYPE):
+        out.setdefault(cmds.getAttr("%s.%s" % (node, WARP_ATTR)), node)
     return out
 
 
@@ -407,35 +418,47 @@ def _plan(item: dict, remap: dict) -> dict:
 def _warp_keys(node: str) -> Tuple[List[float], List[float]]:
     """(frames, frames shown) of a time curve. Not by cmds.keyframe: with 9000 curves hanging on it, that took
     0.2 s."""
-    fn, unit = oma.MFnAnimCurve(_obj(node)), om.MTime.uiUnit()
-    ticks = om.MTime(1.0, unit).asUnits(om.MTime.kSeconds) * om.MTime.ticksPerSecond()     # of a frame (H-MY-57)
-    return ([fn.input(i).asUnits(unit) for i in range(fn.numKeys)], [fn.value(i) / ticks for i in range(fn.numKeys)])
+    fn = oma.MFnAnimCurve(_obj(node))
+    ticks = om.MTime(1.0, om.MTime.uiUnit()).asUnits(om.MTime.kSeconds) * om.MTime.ticksPerSecond()    # of a frame (H-MY-57)
+    return [fn.input(i) + EARLY for i in range(fn.numKeys)], [fn.value(i) / ticks for i in range(fn.numKeys)]
+
+
+def _drive_warp(node: str) -> None:
+    """The scene's frame, as a number, into a time curve."""
+    drivers = cmds.listConnections(node + ".input", source=True, destination=False) or []
+    if not drivers or cmds.nodeType(drivers[0]) != "timeToUnitConversion":
+        drivers = [cmds.createNode("timeToUnitConversion", name="syncBridgeKomaFrame1", skipSelect=True)]
+        cmds.connectAttr(drivers[0] + ".output", node + ".input", force=True)
+    if not cmds.isConnected("time1.unwarpedTime", drivers[0] + ".input"):
+        cmds.connectAttr("time1.unwarpedTime", drivers[0] + ".input", force=True)
+    factor = key_markers.scene_fps().fps / CONVERTED_PER_SECOND
+    if cmds.getAttr(drivers[0] + ".conversionFactor") != factor:
+        cmds.setAttr(drivers[0] + ".conversionFactor", factor)
 
 
 def _write_warp(char_id: str, node: Optional[str], keys: List[Tuple[int, int]]) -> str:
     """The character's time curve with exactly these stepped keys (only the differences are written)."""
     if node is None:
-        node = cmds.createNode("animCurveTT", name=WARP_NAME, skipSelect=True)
+        node = cmds.createNode(WARP_TYPE, name=WARP_NAME, skipSelect=True)
         cmds.addAttr(node, longName=WARP_ATTR, dataType="string")
         cmds.setAttr("%s.%s" % (node, WARP_ATTR), char_id, type="string")
-    if not cmds.isConnected("time1.unwarpedTime", node + ".input"):
-        cmds.connectAttr("time1.unwarpedTime", node + ".input", force=True)
+    _drive_warp(node)
     times, shows = _warp_keys(node)
     if any(abs(t - round(t)) > 1e-6 for t in times):
-        # the frame rate changed: a key at -0.999 and a new one at -1 are one and the same to Maya. All again;
-        # the far key keeps the curve (Maya deletes one without keys) and is cut below
-        cmds.setKeyframe(node, time=FAR, value=FAR)
-        cmds.cutKey(node, time=(min(times) - 1, max(times) + 1), clear=True)
+        # keys were moved by hand. All again; the far key keeps the curve (Maya deletes one without keys) and is cut
+        # below
+        cmds.setKeyframe(node, float=FAR - EARLY, value=FAR)
+        cmds.cutKey(node, float=(min(times) - 1, max(times) + 1), clear=True)
         times, shows = _warp_keys(node)
     have = dict((int(round(t)), v) for t, v in zip(times, shows))
     wanted = dict(keys)
     for frame, shown in keys:                     # before the cuts
         # exactly: a value just below a frame shows the pose of the frame before on stepped keys
         if abs(have.get(frame, FAR) - shown) > 1e-6:
-            cmds.setKeyframe(node, time=frame, value=shown, inTangentType="linear", outTangentType="step")
+            cmds.setKeyframe(node, float=frame - EARLY, value=shown, inTangentType="linear", outTangentType="step")
     for frame in have:
         if frame not in wanted:
-            cmds.cutKey(node, time=(frame, frame), clear=True)
+            cmds.cutKey(node, float=(frame - 0.1, frame + 0.1), clear=True)
     return node
 
 
@@ -838,8 +861,8 @@ def _after_redo() -> None:
     _after_undo(redo=True)
 
 
-def _on_scene() -> None:
-    """Another scene: its records; time curves nobody uses go (the undo queue is empty now)."""
+def _on_scene(opened: bool = True) -> None:
+    """Another scene: its records; time curves nobody uses go (the undo queue is empty when one was just opened)."""
     state = _state()
     state.update(touched={}, rescan=False, choices=None, plans={}, info={}, curves={}, prints={}, errors={},
                  tried=None, next=0.0)
@@ -848,9 +871,9 @@ def _on_scene() -> None:
         if "keys" in remap:                       # read by 0.1.22: once more, for the keys (D-58)
             state["prints"][key] = remap.get("print")
     ids = [item["id"] for item in store["characters"]]
-    unused = [node for char_id, node in _warps().items() if char_id not in ids]
+    unused = [node for char_id, node in _warps().items() if char_id not in ids] + _all_warps(OLD_WARP_TYPE)
     project()
-    if unused:
+    if unused and opened:
         with _not_recorded_for_undo():
             cmds.delete(unused)
 
@@ -938,7 +961,7 @@ def watch() -> None:
         timer.timeout.connect(tick)
         timer.start()
         state["timer"] = timer
-    _on_scene()
+    _on_scene(opened=False)
 
 
 # ---- AE ------------------------------------------------------------------------------------------------------
@@ -1068,7 +1091,7 @@ def _answered(reply: dict, keys: List[tuple], manual: bool, prints: bool) -> dic
 # ---- the delivery cleanup (D-47) --------------------------------------------------------------------------------
 def scene_nodes() -> List[str]:
     """Our nodes: deleted together in one undoable step after release()."""
-    return ([DATA_NODE] if exists() else []) + sorted(_warps().values())
+    return ([DATA_NODE] if exists() else []) + sorted(_all_warps(WARP_TYPE) + _all_warps(OLD_WARP_TYPE))
 
 
 def release() -> int:
